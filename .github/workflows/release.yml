@@ -91,7 +91,8 @@ jobs:
     name: Build & Release (${{ matrix.os }})
     needs: [create-release, binaries]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    # Apple's notarisation takes about half an hour per Mac build.
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -145,7 +146,101 @@ jobs:
       - name: Obfuscate code
         run: npm run obfuscate
 
+      # The Developer ID certificate and the App Store Connect API key are
+      # onix-labs organisation secrets, shared by every ONIXLabs Mac app.
+      # electron-builder builds unsigned, with only a warning, when it has no
+      # certificate, so a missing secret fails the job here instead.
+      - name: Prepare the signing credentials
+        if: matrix.platform == 'mac'
+        env:
+          MAC_CERTIFICATE_P12_BASE64: ${{ secrets.MAC_CERTIFICATE_P12_BASE64 }}
+          MAC_CERTIFICATE_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: |
+          for name in MAC_CERTIFICATE_P12_BASE64 MAC_CERTIFICATE_PASSWORD APPLE_API_KEY_P8 APPLE_API_KEY_ID APPLE_API_ISSUER; do
+            if [ -z "${!name}" ]; then
+              echo "::error::The ${name} secret is missing, so the Mac build cannot be signed and notarised."
+              exit 1
+            fi
+          done
+
+          certificate="${RUNNER_TEMP}/developer-id.p12"
+          api_key="${RUNNER_TEMP}/notary-api-key.p8"
+          printf '%s' "${MAC_CERTIFICATE_P12_BASE64}" | base64 --decode > "${certificate}"
+          printf '%s\n' "${APPLE_API_KEY_P8}" > "${api_key}"
+
+          {
+            echo "CSC_LINK=${certificate}"
+            echo "CSC_KEY_PASSWORD=${MAC_CERTIFICATE_PASSWORD}"
+            echo "APPLE_API_KEY=${api_key}"
+            echo "APPLE_API_KEY_ID=${APPLE_API_KEY_ID}"
+            echo "APPLE_API_ISSUER=${APPLE_API_ISSUER}"
+          } >> "${GITHUB_ENV}"
+
       - name: Build and publish to GitHub Releases
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: npx electron-builder --${{ matrix.platform }} --publish always
+
+      - name: Remove the signing credentials
+        if: always() && matrix.platform == 'mac'
+        run: rm -f "${RUNNER_TEMP}/developer-id.p12" "${RUNNER_TEMP}/notary-api-key.p8"
+
+      # electron-builder only warns when it cannot sign or notarise, so the
+      # finished app is checked. Every check ends in `|| return 1`: a function
+      # called as `check || ...` runs without set -e.
+      - name: Verify the app is signed and notarised
+        if: matrix.platform == 'mac'
+        run: |
+          set -euo pipefail
+          team="66F8GTCBT9"
+
+          check_app() {
+            local app="$1"
+            echo "Checking ${app}"
+            codesign --verify --deep --strict --verbose=2 "${app}" || return 1
+            local details
+            details="$(codesign --display --verbose=2 "${app}" 2>&1)" || return 1
+            grep -q "^TeamIdentifier=${team}$" <<<"${details}" || { echo "not signed by team ${team}"; return 1; }
+            grep -q "(runtime)" <<<"${details}" || { echo "hardened runtime is off"; return 1; }
+            for bin in "${app}/Contents/Resources/bin/"{ffmpeg,ffprobe,fluidsynth}; do
+              codesign --verify --strict "${bin}" || return 1
+              details="$(codesign --display --verbose=2 "${bin}" 2>&1)" || return 1
+              grep -q "^TeamIdentifier=${team}$" <<<"${details}" || { echo "${bin} is not signed by team ${team}"; return 1; }
+            done
+            xcrun stapler validate "${app}" || return 1
+            local gatekeeper assessment
+            gatekeeper="$(spctl --status 2>&1)" || true
+            if grep -q "assessments enabled" <<<"${gatekeeper}"; then
+              assessment="$(spctl --assess --type execute --verbose=4 "${app}" 2>&1)" || { echo "${assessment}"; return 1; }
+              echo "${assessment}"
+              grep -q "source=Notarized Developer ID" <<<"${assessment}" || return 1
+            else
+              echo "Gatekeeper is off on this runner; relying on the stapled ticket"
+            fi
+          }
+
+          shopt -s nullglob
+          dmgs=(release/*.dmg)
+          zips=(release/*-mac.zip)
+          [ "${#dmgs[@]}" -gt 0 ] || { echo "::error::No .dmg was built"; exit 1; }
+          [ "${#zips[@]}" -gt 0 ] || { echo "::error::No .zip was built"; exit 1; }
+
+          for dmg in "${dmgs[@]}"; do
+            mount="$(mktemp -d)"
+            hdiutil attach -nobrowse -readonly -mountpoint "${mount}" "${dmg}" >/dev/null
+            status=0
+            check_app "${mount}/ONIXPlayer.app" || status=1
+            hdiutil detach "${mount}" >/dev/null
+            [ "${status}" -eq 0 ] || { echo "::error::${dmg} is not signed and notarised"; exit 1; }
+          done
+
+          for zip in "${zips[@]}"; do
+            unpacked="$(mktemp -d)"
+            ditto -x -k "${zip}" "${unpacked}"
+            check_app "${unpacked}/ONIXPlayer.app" || { echo "::error::${zip} is not signed and notarised"; exit 1; }
+          done
+
+          echo "Every Mac download is signed by ${team} and notarised."
