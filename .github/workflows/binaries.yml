@@ -182,7 +182,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-15
+          # Intel, as in release.yml.
+          - os: macos-15-intel
             platform: mac
             apps: release/mac/ONIXPlayer.app release/mac-arm64/ONIXPlayer.app
           - os: ubuntu-latest
