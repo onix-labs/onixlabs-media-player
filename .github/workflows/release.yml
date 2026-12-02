@@ -96,9 +96,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, ubuntu-latest, windows-latest]
+        os: [macos-15-intel, ubuntu-latest, windows-latest]
         include:
-          - os: macos-latest
+          # An Intel Mac builds both architectures. GitHub's Apple Silicon
+          # runners are often short of capacity, and a job that waits too
+          # long for one is cancelled.
+          - os: macos-15-intel
             platform: mac
           - os: ubuntu-latest
             platform: linux
@@ -179,9 +182,13 @@ jobs:
             echo "APPLE_API_ISSUER=${APPLE_API_ISSUER}"
           } >> "${GITHUB_ENV}"
 
+      # electron-builder will not upload to a release published more than two
+      # hours earlier, so without EP_GH_IGNORE_TIME a re-run of a slow or
+      # failed job silently uploads nothing.
       - name: Build and publish to GitHub Releases
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EP_GH_IGNORE_TIME: 'true'
         run: npx electron-builder --${{ matrix.platform }} --publish always
 
       - name: Remove the signing credentials
