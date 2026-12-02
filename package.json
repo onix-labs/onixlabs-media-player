@@ -1,6 +1,6 @@
 {
   "name": "onixlabs-media-player",
-  "version": "2026.11.0",
+  "version": "2026.12.0",
   "license": "MIT",
   "description": "Cross-platform media player with real-time audio visualizations, video playback, and MIDI synthesis",
   "author": {
@@ -140,6 +140,9 @@
     "mac": {
       "category": "public.app-category.entertainment",
       "icon": "public/icon-macos.png",
+      "hardenedRuntime": true,
+      "entitlements": "build/entitlements.mac.plist",
+      "entitlementsInherit": "build/entitlements.mac.plist",
       "target": [
         {
           "target": "dmg",

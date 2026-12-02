@@ -230,7 +230,8 @@ jobs:
         run: npm run obfuscate
 
       # The same targets release.yml publishes, so a packaging failure shows up
-      # here rather than on the tag. Unsigned, as releases are.
+      # here rather than on the tag. Unsigned: only release.yml signs and
+      # notarises the Mac app, with the onix-labs organisation secrets.
       - name: Package
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
