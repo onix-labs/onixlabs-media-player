@@ -10,6 +10,9 @@
  *   caller-supplied output path (the Save As destination)
  * - cancelDownload status guards
  * - resolveStreamSources selector construction and DASH-pair splitting
+ * - queueDownload (the Downloads window): title lookup, height caps, saving
+ *   into a folder without overwriting, and cancelling before yt-dlp starts
+ * - listJobs and removeJob
  *
  * @module electron/media-download-manager.spec
  */
@@ -61,6 +64,7 @@ import { existsSync, mkdirSync, readdirSync, renameSync } from 'fs';
 import { copyFile, unlink } from 'fs/promises';
 import { spawn, execFile } from 'child_process';
 import type { ChildProcess } from 'child_process';
+import { randomUUID } from 'crypto';
 import type { Mock } from 'vitest';
 import * as path from 'path';
 import { MediaDownloadManager, type StreamSources } from './media-download-manager.js';
@@ -1000,6 +1004,168 @@ describe('MediaDownloadManager', (): void => {
   describe('getJob', (): void => {
     it('returns undefined for an unknown id', (): void => {
       expect(manager.getJob('nope')).toBeUndefined();
+    });
+  });
+
+  // ==========================================================================
+  // queueDownload (the Downloads window)
+  // ==========================================================================
+
+  describe('queueDownload', (): void => {
+    const FOLDER: string = '/Users/me/Downloads';
+    const INFO: string = JSON.stringify({title: 'A Song', formats: []});
+    let child: FakeChild;
+
+    /** Lets the title lookup's promise settle. */
+    const settle = (): Promise<void> => new Promise((resolve: () => void): void => { setTimeout(resolve, 0); });
+
+    /** Makes exactly these paths exist, so name collisions can be staged. */
+    const existing = (...paths: string[]): void => {
+      vi.mocked(existsSync).mockImplementation((p: unknown): boolean => paths.includes(String(p)));
+    };
+
+    beforeEach((): void => {
+      child = createFakeChild();
+      vi.mocked(spawn).mockReturnValue(child);
+      stubExecFile(null, INFO);
+      existing();
+    });
+
+    it('reports a downloads-window job that is looking up its title straight away', (): void => {
+      const onUpdate = vi.fn();
+
+      const id: string = manager.queueDownload('https://example.com/v', 'video', null, FOLDER, onUpdate);
+
+      expect(onUpdate).toHaveBeenCalledWith(expect.objectContaining({id, status: 'resolving', origin: 'downloads'}));
+      expect(spawn).not.toHaveBeenCalled();
+    });
+
+    it('starts downloading once the title is known, creating the folder', async (): Promise<void> => {
+      const id: string = manager.queueDownload('https://example.com/v', 'video', null, FOLDER, vi.fn());
+      await settle();
+
+      expect(manager.getJob(id)).toMatchObject({status: 'downloading', title: 'A Song'});
+      expect(mkdirSync).toHaveBeenCalledWith(FOLDER, {recursive: true});
+      expect(spawn).toHaveBeenCalled();
+    });
+
+    it('takes the best video and audio when there is no height cap', async (): Promise<void> => {
+      manager.queueDownload('https://example.com/v', 'video', null, FOLDER, vi.fn());
+      await settle();
+
+      expect(lastSpawnArgs().join(' ')).toContain('-f bestvideo+bestaudio/best --merge-output-format mp4');
+    });
+
+    it('caps the video height when asked', async (): Promise<void> => {
+      manager.queueDownload('https://example.com/v', 'video', 720, FOLDER, vi.fn());
+      await settle();
+
+      expect(lastSpawnArgs().join(' ')).toContain('-f bestvideo[height<=720]+bestaudio/best[height<=720]');
+    });
+
+    it('extracts mp3 audio in audio mode, ignoring the height', async (): Promise<void> => {
+      manager.queueDownload('https://example.com/v', 'audio', 720, FOLDER, vi.fn());
+      await settle();
+
+      const args: string = lastSpawnArgs().join(' ');
+      expect(args).toContain('-x --audio-format mp3');
+      expect(args).not.toContain('height');
+    });
+
+    it('saves the finished file in the folder, named after the title', async (): Promise<void> => {
+      const id: string = manager.queueDownload('https://example.com/v', 'video', null, FOLDER, vi.fn());
+      await settle();
+      vi.mocked(readdirSync).mockReturnValue([`${id}.mp4`] as unknown as ReturnType<typeof readdirSync>);
+
+      child.emitClose(0);
+
+      expect(renameSync).toHaveBeenCalledWith(path.join(DOWNLOADS_DIR, `${id}.mp4`), path.join(FOLDER, 'A Song.mp4'));
+      expect(manager.getJob(id)).toMatchObject({status: 'done', filePath: path.join(FOLDER, 'A Song.mp4')});
+    });
+
+    it('numbers the file rather than overwriting one of the same name', async (): Promise<void> => {
+      existing(path.join(FOLDER, 'A Song.mp4'), path.join(FOLDER, 'A Song (2).mp4'));
+      const id: string = manager.queueDownload('https://example.com/v', 'video', null, FOLDER, vi.fn());
+      await settle();
+      vi.mocked(readdirSync).mockReturnValue([`${id}.mp4`] as unknown as ReturnType<typeof readdirSync>);
+
+      child.emitClose(0);
+
+      expect(manager.getJob(id)?.filePath).toBe(path.join(FOLDER, 'A Song (3).mp4'));
+    });
+
+    it('fails with the lookup error when the title cannot be found', async (): Promise<void> => {
+      stubExecFile(new Error('exit 1'), '', 'ERROR: Unsupported URL\n');
+      const onUpdate = vi.fn();
+
+      const id: string = manager.queueDownload('https://example.com/v', 'video', null, FOLDER, onUpdate);
+      await settle();
+
+      expect(manager.getJob(id)).toMatchObject({status: 'error', errorMessage: 'ERROR: Unsupported URL'});
+      expect(spawn).not.toHaveBeenCalled();
+    });
+
+    it('fails when the folder cannot be created', async (): Promise<void> => {
+      vi.mocked(mkdirSync).mockImplementationOnce((): never => { throw new Error('EACCES'); });
+
+      const id: string = manager.queueDownload('https://example.com/v', 'video', null, '/Volumes/Gone', vi.fn());
+      await settle();
+
+      expect(manager.getJob(id)).toMatchObject({status: 'error', errorMessage: 'The download folder is not available: /Volumes/Gone'});
+      expect(spawn).not.toHaveBeenCalled();
+    });
+
+    it('can be cancelled while looking up its title, and then never starts', async (): Promise<void> => {
+      const onUpdate = vi.fn();
+      const id: string = manager.queueDownload('https://example.com/v', 'video', null, FOLDER, onUpdate);
+
+      expect(manager.cancelDownload(id)).toBe(true);
+      expect(onUpdate).toHaveBeenLastCalledWith(expect.objectContaining({status: 'cancelled'}));
+
+      await settle();
+      expect(spawn).not.toHaveBeenCalled();
+      expect(manager.getJob(id)?.status).toBe('cancelled');
+    });
+  });
+
+  // ==========================================================================
+  // listJobs and removeJob
+  // ==========================================================================
+
+  describe('listJobs and removeJob', (): void => {
+    beforeEach((): void => {
+      vi.mocked(spawn).mockReturnValue(createFakeChild());
+      stubExecFile(new Error('exit 1'), '', 'ERROR: nope\n');
+    });
+
+    it('lists only the jobs started from the given window', async (): Promise<void> => {
+      vi.mocked(randomUUID).mockReturnValueOnce('open-url-job-0000' as ReturnType<typeof randomUUID>);
+      manager.startDownload('https://example.com/a', 'video', null, 'A', null, vi.fn());
+      vi.mocked(randomUUID).mockReturnValueOnce('downloads-job-0000' as ReturnType<typeof randomUUID>);
+      manager.queueDownload('https://example.com/b', 'video', null, '/f', vi.fn());
+
+      expect(manager.listJobs('downloads').map((job: DownloadJob): string => job.url)).toEqual(['https://example.com/b']);
+      expect(manager.listJobs('open-url').map((job: DownloadJob): string => job.url)).toEqual(['https://example.com/a']);
+    });
+
+    it('refuses to remove a job that is still running', (): void => {
+      const id: string = manager.queueDownload('https://example.com/b', 'video', null, '/f', vi.fn());
+
+      expect(manager.removeJob(id)).toBe(false);
+      expect(manager.getJob(id)).toBeDefined();
+    });
+
+    it('removes a job that has finished', async (): Promise<void> => {
+      const id: string = manager.queueDownload('https://example.com/b', 'video', null, '/f', vi.fn());
+      await new Promise<void>((resolve: () => void): void => { setTimeout(resolve, 0); });
+
+      expect(manager.getJob(id)?.status).toBe('error');
+      expect(manager.removeJob(id)).toBe(true);
+      expect(manager.getJob(id)).toBeUndefined();
+    });
+
+    it('returns false for an unknown job', (): void => {
+      expect(manager.removeJob('nope')).toBe(false);
     });
   });
 });

@@ -1,0 +1,227 @@
+@use 'pebble/mixins' as pebble;
+
+// The Downloads window in Pebble: a scrolling list of raised rows between a
+// fixed title strip and a fixed footer. The palette comes from html.pebble,
+// so light and dark need nothing here.
+:host {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  color: var(--pebble-text);
+}
+
+.downloads {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+
+  // While a link is dragged over the window, outline the whole page.
+  &.dragging {
+    outline: 2px dashed var(--pebble-focus);
+    outline-offset: -6px;
+  }
+}
+
+// Draggable title strip (sits beside the macOS traffic lights)
+.downloads-header {
+  @include pebble.window-header;
+  flex: none;
+  min-height: 2.75rem;
+}
+
+.downloads-title {
+  @include pebble.heading(lg);
+  pointer-events: none;
+  user-select: none;
+}
+
+.downloads-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--pebble-space-3);
+  min-height: 0;
+  padding: var(--pebble-space-2) 1.25rem 1rem;
+  overflow-y: auto;
+}
+
+.downloads-gate {
+  gap: var(--pebble-space-4);
+  align-items: flex-start;
+}
+
+.downloads-notice {
+  margin: 0;
+  color: var(--pebble-text-muted);
+  font-size: var(--pebble-text-sm);
+  line-height: 1.5;
+
+  strong {
+    color: var(--pebble-heading);
+    font-weight: var(--pebble-weight-semibold);
+  }
+}
+
+.downloads-error {
+  @include pebble.notice(danger);
+  flex: none;
+  margin: 0;
+}
+
+// ── Empty state: the whole body is the place to paste or drop ──────────────
+.downloads-empty {
+  @include pebble.recessed(lg);
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--pebble-space-2);
+  padding: var(--pebble-space-5);
+  text-align: center;
+  user-select: none;
+}
+
+.downloads-empty-icon {
+  margin-bottom: var(--pebble-space-2);
+  color: var(--pebble-text-muted);
+  font-size: 1.75rem;
+}
+
+.downloads-empty-title {
+  margin: 0;
+  color: var(--pebble-heading);
+  font-size: var(--pebble-text-sm);
+  font-weight: var(--pebble-weight-medium);
+}
+
+.downloads-empty-hint {
+  margin: 0;
+  color: var(--pebble-text-muted);
+  font-size: var(--pebble-text-xs);
+}
+
+// ── Rows ────────────────────────────────────────────────────────────────────
+.downloads-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--pebble-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.download-row {
+  @include pebble.list-item(false);
+  gap: var(--pebble-space-3);
+  padding: 0.7rem 0.9rem;
+}
+
+.download-info {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--pebble-space-1);
+  min-width: 0;
+}
+
+.download-title,
+.download-status {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.download-title {
+  color: var(--pebble-heading);
+  font-size: var(--pebble-text-sm);
+  font-weight: var(--pebble-weight-medium);
+}
+
+.download-status {
+  color: var(--pebble-text-muted);
+  font-size: var(--pebble-text-xs);
+}
+
+.download-status-error {
+  color: var(--pebble-danger);
+  white-space: normal;
+}
+
+.download-progress {
+  display: flex;
+  align-items: center;
+  gap: var(--pebble-space-3);
+}
+
+.download-progress-bar {
+  @include pebble.progress-track;
+  flex: 1;
+}
+
+.download-progress-fill {
+  @include pebble.progress-fill;
+}
+
+.download-progress-label {
+  min-width: 3rem;
+  color: var(--pebble-text-muted);
+  font-family: var(--pebble-font-mono);
+  font-size: var(--pebble-text-xs);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.download-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--pebble-space-2);
+}
+
+// ── Footer ──────────────────────────────────────────────────────────────────
+.downloads-footer {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--pebble-space-2);
+  padding: 0 1.25rem 1.25rem;
+}
+
+.downloads-summary {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--pebble-text-muted);
+  font-size: var(--pebble-text-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+// Buttons: secondary by default; the primary and ghost variants are the whole
+// mixin, so the later rule wins outright.
+.downloads-btn {
+  @include pebble.button(secondary, sm);
+}
+
+.downloads-btn-primary {
+  @include pebble.button(primary);
+}
+
+.downloads-btn-ghost,
+.downloads-icon-btn {
+  @include pebble.button(ghost, sm);
+
+  // A ghost stays flat on hover.
+  &:hover:not(:disabled) {
+    transform: none;
+    box-shadow: none;
+  }
+}
+
+.downloads-icon-btn {
+  color: var(--pebble-text-muted);
+}

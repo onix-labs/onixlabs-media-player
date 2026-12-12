@@ -244,6 +244,8 @@ $row-padding-inline: 1.1rem;
     color: var(--pebble-text-muted);
     font-size: var(--pebble-text-xs);
     line-height: 1.5;
+    // A folder path has no spaces to wrap at.
+    overflow-wrap: anywhere;
   }
 }
 

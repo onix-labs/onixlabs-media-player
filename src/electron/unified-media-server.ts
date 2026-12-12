@@ -27,11 +27,11 @@ import { spawn, ChildProcess } from 'child_process';
 import * as path from 'path';
 import { SettingsManager } from './settings-manager.js';
 import { serverLogger, playlistLogger, playbackLogger, ffmpegLogger, midiLogger, logHttpRequest, logProcessSpawn, logProcessOutput, logProcessExit } from './logger.js';
-import { app, net } from 'electron';
+import { app, net, shell } from 'electron';
 import { DependencyManager } from './dependency-manager.js';
 import { getBundledBinDir } from './bundled-resources.js';
 import type { DependencyId, DependencyState, InstallProgress, SoundFontInfo, HardwareEncoderInfo } from './dependency-manager.js';
-import type { AppSettings, VisualizationSettingsUpdate, ApplicationSettingsUpdate, PlaybackSettingsUpdate, TranscodingSettingsUpdate, AppearanceSettingsUpdate, SubtitleSettingsUpdate, EqualizerSettingsUpdate, VideoAdjustmentsSettingsUpdate, RecentItemsSettings, HardwareAcceleration } from './settings-manager.js';
+import type { AppSettings, VisualizationSettingsUpdate, ApplicationSettingsUpdate, PlaybackSettingsUpdate, TranscodingSettingsUpdate, DownloadSettingsUpdate, DownloadQuality, AppearanceSettingsUpdate, SubtitleSettingsUpdate, EqualizerSettingsUpdate, VideoAdjustmentsSettingsUpdate, RecentItemsSettings, HardwareAcceleration } from './settings-manager.js';
 import { parseMidiDuration, MIDI_FORMATS } from './midi-parser.js';
 import { TRACKER_FORMATS } from './tracker-parser.js';
 import { SSEManager } from './sse-manager.js';
@@ -901,6 +901,14 @@ export class UnifiedMediaServer {
         this.handleUrlStatus(res, pathname);
       } else if (pathname.startsWith('/media/url/cancel/') && method === 'POST') {
         this.handleUrlCancel(res, pathname);
+      } else if (pathname === '/media/url/queue' && method === 'POST') {
+        await this.handleUrlQueue(req, res);
+      } else if (pathname === '/media/url/jobs' && method === 'GET') {
+        this.handleUrlJobs(res);
+      } else if (pathname.startsWith('/media/url/remove/') && method === 'DELETE') {
+        this.handleUrlRemove(res, pathname);
+      } else if (pathname.startsWith('/media/url/reveal/') && method === 'POST') {
+        this.handleUrlReveal(res, pathname);
       } else if (pathname === '/media/artwork' && method === 'GET') {
         await this.handleArtwork(res, url);
       } else if (pathname === '/media/subtitles' && method === 'GET') {
@@ -957,6 +965,8 @@ export class UnifiedMediaServer {
         await this.handleSettingsPlayback(req, res);
       } else if (pathname === '/settings/transcoding' && method === 'PUT') {
         await this.handleSettingsTranscoding(req, res);
+      } else if (pathname === '/settings/downloads' && method === 'PUT') {
+        await this.handleSettingsDownloads(req, res);
       } else if (pathname === '/settings/appearance' && method === 'PUT') {
         await this.handleSettingsAppearance(req, res);
       } else if (pathname === '/settings/subtitles' && method === 'PUT') {
@@ -2811,8 +2821,78 @@ export class UnifiedMediaServer {
   }
 
   /**
+   * Handles POST /media/url/queue — queues a download from the Downloads window.
+   *
+   * Body: { url: string }
+   * The format, quality and folder come from the download settings, so the
+   * window only sends the link. Returns the job id immediately; the job is
+   * broadcast over SSE as it resolves its title, downloads, and finishes.
+   */
+  private async handleUrlQueue(req: Readonly<IncomingMessage>, res: Readonly<ServerResponse>): Promise<void> {
+    const { url }: { url?: unknown } = await this.readJsonBody(req);
+    if (typeof url !== 'string' || !url.trim()) {
+      res.writeHead(400);
+      res.end(JSON.stringify({ error: 'No URL provided' }));
+      return;
+    }
+
+    const { folder, format, quality }: { folder: string; format: UrlMediaFormat; quality: DownloadQuality } = this.settings.getSettings().downloads;
+    const jobId: string = this.download.queueDownload(
+      url.trim(),
+      format,
+      quality === 'best' ? null : parseInt(quality, 10),
+      folder || app.getPath('downloads'),
+      (job: Readonly<DownloadJob>): void => this.broadcastDownloadUpdate(job)
+    );
+
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ jobId }));
+  }
+
+  /**
+   * Handles GET /media/url/jobs — lists the Downloads window's jobs, oldest
+   * first, so a reopened window shows the downloads still running.
+   */
+  private handleUrlJobs(res: Readonly<ServerResponse>): void {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(this.download.listJobs('downloads')));
+  }
+
+  /**
+   * Handles DELETE /media/url/remove/:jobId — removes a finished, failed or
+   * cancelled job from the Downloads window's list. The file stays on disk.
+   */
+  private handleUrlRemove(res: Readonly<ServerResponse>, pathname: string): void {
+    const jobId: string = decodeURIComponent(pathname.substring('/media/url/remove/'.length));
+    const removed: boolean = this.download.removeJob(jobId);
+    if (removed) {
+      this.sse.broadcast('download:removed', { id: jobId });
+    }
+    res.writeHead(removed ? 200 : 404, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ removed }));
+  }
+
+  /**
+   * Handles POST /media/url/reveal/:jobId — shows a finished download in the
+   * system file manager. Takes a job id rather than a path, so the renderer
+   * can only reveal files the player itself downloaded.
+   */
+  private handleUrlReveal(res: Readonly<ServerResponse>, pathname: string): void {
+    const jobId: string = decodeURIComponent(pathname.substring('/media/url/reveal/'.length));
+    const filePath: string | null = this.download.getJob(jobId)?.filePath ?? null;
+    if (!filePath || !existsSync(filePath)) {
+      res.writeHead(404, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ revealed: false }));
+      return;
+    }
+    shell.showItemInFolder(filePath);
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ revealed: true }));
+  }
+
+  /**
    * Broadcasts a download job update over SSE, mapping job status to the
-   * appropriate event. The renderer adds completed files to the playlist.
+   * appropriate event. The renderer plays completed Open URL downloads.
    */
   private broadcastDownloadUpdate(job: Readonly<DownloadJob>): void {
     if (job.status === 'done') {
@@ -4405,6 +4485,25 @@ export class UnifiedMediaServer {
     const updatedSettings: AppSettings = this.settings.updateTranscodingSettings(update);
 
     // Broadcast the updated settings to all clients
+    this.sse.broadcast('settings:updated', updatedSettings);
+
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ success: true }));
+  }
+
+  /**
+   * Handles PUT /settings/downloads requests.
+   *
+   * Updates the Downloads window's settings and broadcasts the change to all clients.
+   *
+   * @param req - Incoming HTTP request with DownloadSettingsUpdate body
+   * @param res - HTTP response to write to
+   */
+  private async handleSettingsDownloads(req: Readonly<IncomingMessage>, res: Readonly<ServerResponse>): Promise<void> {
+    const update: DownloadSettingsUpdate = await this.readJsonBody(req);
+
+    const updatedSettings: AppSettings = this.settings.updateDownloadSettings(update);
+
     this.sse.broadcast('settings:updated', updatedSettings);
 
     res.writeHead(200, { 'Content-Type': 'application/json' });

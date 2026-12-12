@@ -21,7 +21,7 @@ import {existsSync, mkdirSync, readdirSync, renameSync} from 'fs';
 import {copyFile, unlink} from 'fs/promises';
 import * as path from 'path';
 import {createScopedLogger, logProcessSpawn, logProcessExit} from './logger.js';
-import type {UrlMediaInfo, UrlFormat, UrlMediaFormat, DownloadJob} from './media-types.js';
+import type {UrlMediaInfo, UrlFormat, UrlMediaFormat, DownloadJob, DownloadJobOrigin, DownloadJobStatus} from './media-types.js';
 
 /** Scoped logger for URL download operations */
 const downloadLogger: ReturnType<typeof createScopedLogger> = createScopedLogger('Download');
@@ -124,6 +124,9 @@ export class MediaDownloadManager {
 
   /** Running yt-dlp processes, keyed by job id (for cancellation) */
   private readonly processes: Map<string, ChildProcess> = new Map();
+
+  /** Update callbacks of queued jobs, so a cancellation can be reported before yt-dlp starts */
+  private readonly updaters: Map<string, (job: Readonly<DownloadJob>) => void> = new Map();
 
   /**
    * Creates a new download manager.
@@ -278,30 +281,157 @@ export class MediaDownloadManager {
     outputPath: string | null,
     onUpdate: (job: Readonly<DownloadJob>) => void
   ): string {
-    const id: string = randomUUID().slice(0, 12);
+    const job: DownloadJob = this.createJob(url, format, 'open-url', 'downloading', title.trim());
+
+    let formatArgs: string[];
+    if (format === 'audio') {
+      formatArgs = ['-x', '--audio-format', 'mp3'];
+    } else if (formatId) {
+      formatArgs = ['-f', `${formatId}+bestaudio/best`, '--merge-output-format', 'mp4'];
+    } else {
+      formatArgs = ['-f', 'bestvideo+bestaudio/best', '--merge-output-format', 'mp4'];
+    }
+
+    this.runDownload(job, formatArgs, (): string | null => outputPath, onUpdate);
+    return job.id;
+  }
+
+  /**
+   * Queues a download from the Downloads window: looks up the title, then
+   * downloads the URL straight into a folder without asking where to save.
+   *
+   * The job is returned at once in the 'resolving' state, so the window can
+   * show a row before yt-dlp has answered. The finished file is named after
+   * the title; when a file of that name already exists in the folder, a
+   * number is added (e.g. "Title (2).mp4") rather than overwriting it.
+   *
+   * @param url - The page URL to download
+   * @param format - 'video' (MP4) or 'audio' (MP3 extraction)
+   * @param maxHeight - Highest video height to download, or null for the best available
+   * @param folder - Absolute path of the folder the finished file is saved in
+   * @param onUpdate - Called whenever the job's status, title or progress changes
+   * @returns The newly created job's id
+   */
+  public queueDownload(
+    url: string,
+    format: UrlMediaFormat,
+    maxHeight: number | null,
+    folder: string,
+    onUpdate: (job: Readonly<DownloadJob>) => void
+  ): string {
+    const job: DownloadJob = this.createJob(url, format, 'downloads', 'resolving', '');
+    this.updaters.set(job.id, onUpdate);
+    onUpdate(job);
+
+    void this.getInfo(url).then(
+      (info: UrlMediaInfo): void => {
+        job.title = info.title.trim();
+        this.startQueuedDownload(job, maxHeight, folder, onUpdate);
+      },
+      (error: Error): void => {
+        if (job.status === 'resolving') {
+          this.failJob(job, error.message, onUpdate);
+        }
+      }
+    );
+
+    return job.id;
+  }
+
+  /**
+   * Second half of {@link queueDownload}: once the title is known, makes sure
+   * the folder exists and starts yt-dlp.
+   *
+   * @param job - The job, still 'resolving' unless it was cancelled meanwhile
+   * @param maxHeight - Highest video height to download, or null for the best available
+   * @param folder - Absolute path of the folder the finished file is saved in
+   * @param onUpdate - Called whenever the job changes
+   */
+  private startQueuedDownload(job: DownloadJob, maxHeight: number | null, folder: string, onUpdate: (job: Readonly<DownloadJob>) => void): void {
+    if (job.status !== 'resolving') {
+      return;
+    }
+
+    try {
+      mkdirSync(folder, {recursive: true});
+    } catch (error: unknown) {
+      this.failJob(job, `The download folder is not available: ${folder}`, onUpdate);
+      downloadLogger.warn(`Could not create download folder: ${error instanceof Error ? error.message : error}`);
+      return;
+    }
+
+    const heightFilter: string = maxHeight ? `[height<=${maxHeight}]` : '';
+    const formatArgs: string[] = job.format === 'audio'
+      ? ['-x', '--audio-format', 'mp3']
+      : ['-f', `bestvideo${heightFilter}+bestaudio/best${heightFilter}`, '--merge-output-format', 'mp4'];
+
+    job.status = 'downloading';
+    this.runDownload(
+      job,
+      formatArgs,
+      (produced: string): string => this.uniquePathInFolder(folder, job.title || job.id, path.extname(produced)),
+      onUpdate
+    );
+  }
+
+  /**
+   * Creates and records a new job.
+   *
+   * @param url - The source URL
+   * @param format - Requested output format
+   * @param origin - The window the job was started from
+   * @param status - The job's first status
+   * @param title - The title, if already known
+   * @returns The new job
+   */
+  private createJob(url: string, format: UrlMediaFormat, origin: DownloadJobOrigin, status: DownloadJobStatus, title: string): DownloadJob {
     const job: DownloadJob = {
-      id,
+      id: randomUUID().slice(0, 12),
       url,
       format,
-      status: 'downloading',
+      origin,
+      status,
       progress: null,
-      title: title.trim(),
+      title,
       filePath: null,
       errorMessage: null,
     };
-    this.jobs.set(id, job);
+    this.jobs.set(job.id, job);
+    return job;
+  }
+
+  /**
+   * Runs yt-dlp for a job, reporting progress until the file is finished.
+   *
+   * yt-dlp always writes into the downloads directory first, because the
+   * final extension is only known once the merge or audio extraction has run.
+   *
+   * @param job - The job to run
+   * @param formatArgs - yt-dlp arguments choosing the format
+   * @param resolveOutputPath - Given the produced file, returns where it should
+   *   end up, or null to leave it in the downloads directory under its title
+   * @param onUpdate - Called whenever the job's status or progress changes
+   */
+  private runDownload(
+    job: DownloadJob,
+    formatArgs: readonly string[],
+    resolveOutputPath: (produced: string) => string | null,
+    onUpdate: (job: Readonly<DownloadJob>) => void
+  ): void {
+    const id: string = job.id;
+    const url: string = job.url;
 
     const ytdlp: string | null = this.getYtDlpPath();
     if (!ytdlp) {
       this.failJob(job, 'yt-dlp is not installed', onUpdate);
-      return id;
+      return;
     }
 
     try {
       MediaDownloadManager.assertSupportedUrl(url);
     } catch (err) {
       this.failJob(job, (err as Error).message, onUpdate);
-      return id;
+      return;
     }
 
     const outputTemplate: string = path.join(this.downloadsDir, `${id}.%(ext)s`);
@@ -312,13 +442,7 @@ export class MediaDownloadManager {
       args.push('--ffmpeg-location', ffmpeg);
     }
 
-    if (format === 'audio') {
-      args.push('-x', '--audio-format', 'mp3');
-    } else if (formatId) {
-      args.push('-f', `${formatId}+bestaudio/best`, '--merge-output-format', 'mp4');
-    } else {
-      args.push('-f', 'bestvideo+bestaudio/best', '--merge-output-format', 'mp4');
-    }
+    args.push(...formatArgs);
     // '--' terminates option parsing (see assertSupportedUrl / getInfo).
     args.push('--', url);
 
@@ -355,7 +479,7 @@ export class MediaDownloadManager {
         this.failJob(job, this.lastErrorLine(stderrTail) || `yt-dlp exited with code ${code}`, onUpdate);
         return;
       }
-      this.finalizeDownload(job, outputPath, onUpdate);
+      this.finalizeDownload(job, resolveOutputPath, onUpdate);
     });
 
     child.on('error', (error: Readonly<Error>): void => {
@@ -364,7 +488,6 @@ export class MediaDownloadManager {
     });
 
     onUpdate(job);
-    return id;
   }
 
   /**
@@ -372,11 +495,11 @@ export class MediaDownloadManager {
    * done. Called once yt-dlp exits successfully.
    *
    * @param job - The job being finalized
-   * @param outputPath - Destination chosen by the user, or null to keep the
-   *   file in the downloads directory under a sanitized title
+   * @param resolveOutputPath - Given the produced file, returns its destination,
+   *   or null to keep it in the downloads directory under a sanitized title
    * @param onUpdate - Called with the finished (or failed) job
    */
-  private finalizeDownload(job: DownloadJob, outputPath: string | null, onUpdate: (job: Readonly<DownloadJob>) => void): void {
+  private finalizeDownload(job: DownloadJob, resolveOutputPath: (produced: string) => string | null, onUpdate: (job: Readonly<DownloadJob>) => void): void {
     const produced: string[] = readdirSync(this.downloadsDir)
       .filter((name: string): boolean => name.startsWith(`${job.id}.`))
       .map((name: string): string => path.join(this.downloadsDir, name));
@@ -389,6 +512,7 @@ export class MediaDownloadManager {
     // Prefer the expected container; fall back to whatever yt-dlp produced.
     const preferredExt: string = job.format === 'audio' ? '.mp3' : '.mp4';
     const chosen: string = produced.find((f: string): boolean => f.toLowerCase().endsWith(preferredExt)) ?? produced[0];
+    const outputPath: string | null = resolveOutputPath(chosen);
 
     if (!outputPath) {
       this.completeJob(job, this.renameToTitle(chosen, job.title), onUpdate);
@@ -447,9 +571,28 @@ export class MediaDownloadManager {
   }
 
   /**
-   * Copies a finished download to the path the user picked in the Save As
-   * dialog, then deletes the staged file. Overwriting is intentional: the
-   * dialog already asked.
+   * Picks a free path for "<sanitized title><ext>" in a folder, adding
+   * " (2)", " (3)" and so on when the name is taken, so a download never
+   * overwrites a file the user already has.
+   *
+   * @param folder - The folder the file is saved in
+   * @param title - The title to name the file after
+   * @param ext - The file extension, including the dot
+   * @returns An absolute path that does not exist yet
+   */
+  private uniquePathInFolder(folder: string, title: string, ext: string): string {
+    const base: string = title.replace(ILLEGAL_FILENAME_CHARS, '').trim().slice(0, MAX_TITLE_LENGTH).trim() || 'Download';
+    let candidate: string = path.join(folder, `${base}${ext}`);
+    for (let n: number = 2; existsSync(candidate); n++) {
+      candidate = path.join(folder, `${base} (${n})${ext}`);
+    }
+    return candidate;
+  }
+
+  /**
+   * Copies a finished download to its destination, then deletes the staged
+   * file. Overwriting is intentional: the Save As dialog already asked, and
+   * the Downloads window picks a name that is not taken.
    *
    * Used when a plain rename fails across devices: the downloads directory
    * often sits on a different volume from the chosen destination (an external
@@ -480,14 +623,20 @@ export class MediaDownloadManager {
   public cancelDownload(id: string): boolean {
     const job: DownloadJob | undefined = this.jobs.get(id);
     const child: ChildProcess | undefined = this.processes.get(id);
-    if (!job || job.status !== 'downloading') {
+    if (!job || (job.status !== 'downloading' && job.status !== 'resolving')) {
       return false;
     }
+    const wasResolving: boolean = job.status === 'resolving';
     job.status = 'cancelled';
     job.errorMessage = 'Cancelled';
     child?.kill('SIGKILL');
     this.processes.delete(id);
     downloadLogger.info(`Download cancelled: ${id}`);
+    // A running yt-dlp reports the cancellation when it exits; a job still
+    // looking up its title has no process to do that, so report it here.
+    if (wasResolving) {
+      this.updaters.get(id)?.(job);
+    }
     return true;
   }
 
@@ -499,6 +648,33 @@ export class MediaDownloadManager {
    */
   public getJob(id: string): DownloadJob | undefined {
     return this.jobs.get(id);
+  }
+
+  /**
+   * Lists the jobs started from one window, oldest first.
+   *
+   * @param origin - The window whose jobs to list
+   * @returns The jobs, in the order they were started
+   */
+  public listJobs(origin: DownloadJobOrigin): DownloadJob[] {
+    return [...this.jobs.values()].filter((job: DownloadJob): boolean => job.origin === origin);
+  }
+
+  /**
+   * Forgets a job that is no longer running. The downloaded file, if any, is
+   * left where it is.
+   *
+   * @param id - The job id
+   * @returns True if the job was removed; false if unknown or still running
+   */
+  public removeJob(id: string): boolean {
+    const job: DownloadJob | undefined = this.jobs.get(id);
+    if (!job || job.status === 'resolving' || job.status === 'downloading') {
+      return false;
+    }
+    this.jobs.delete(id);
+    this.updaters.delete(id);
+    return true;
   }
 
   // ==========================================================================

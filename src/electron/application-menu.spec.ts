@@ -50,6 +50,7 @@ function createMockCallbacks(): MenuCallbacks {
     onShowHelp: vi.fn(),
     onOpenFile: vi.fn(),
     onOpenUrl: vi.fn(),
+    onShowDownloads: vi.fn(),
     onOpenPlaylist: vi.fn(),
     onOpenRecentFile: vi.fn(),
     onOpenRecentPlaylist: vi.fn(),
@@ -635,6 +636,7 @@ describe('application-menu', (): void => {
     it.each<{path: string[]; callback: keyof MenuCallbacks}>([
       {path: ['File', 'Open'], callback: 'onOpenFile'},
       {path: ['File', 'Open URL...'], callback: 'onOpenUrl'},
+      {path: ['File', 'Download...'], callback: 'onShowDownloads'},
       {path: ['File', 'Open Playlist'], callback: 'onOpenPlaylist'},
       {path: ['File', 'Save Playlist As...'], callback: 'onSavePlaylistAs'},
       {path: ['File', 'Save Playlist'], callback: 'onSavePlaylist'},

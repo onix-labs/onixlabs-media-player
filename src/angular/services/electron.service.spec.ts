@@ -20,7 +20,7 @@
 import {TestBed} from '@angular/core/testing';
 import {WritableSignal} from '@angular/core';
 import {ElectronService} from './electron.service';
-import type {DownloadJob, MediaInfo, PlaylistItem, PlaylistState, UrlMediaInfo} from './electron.service';
+import type {DownloadJob, DownloadUpdate, MediaInfo, PlaylistItem, PlaylistState, UrlMediaInfo} from './electron.service';
 import type {AppSettings} from './settings.service';
 import {SseClient} from './sse-client.service';
 import {buildFileDialogFilters} from '../constants/media.constants';
@@ -1514,6 +1514,7 @@ function createJob(overrides: Partial<DownloadJob> = {}): DownloadJob {
     id: 'job-1',
     url: 'https://example.com/watch',
     format: 'video',
+    origin: 'open-url',
     status: 'downloading',
     progress: 0.5,
     title: 'Clip',
@@ -1560,6 +1561,10 @@ const REQUEST_CASES: readonly RequestCase[] = [
     body: {url: 'https://example.com/v', format: 'video', formatId: null, title: 'Clip', outputPath: '/out/clip.mp4'},
   },
   {name: 'cancelDownload', call: (target: ElectronService): Promise<unknown> => target.cancelDownload('job/1 a'), verb: 'POST', path: '/media/url/cancel/job%2F1%20a'},
+  {name: 'queueDownload', call: (target: ElectronService): Promise<unknown> => target.queueDownload('https://example.com/v'), verb: 'POST', path: '/media/url/queue', body: {url: 'https://example.com/v'}},
+  {name: 'listDownloads', call: (target: ElectronService): Promise<unknown> => target.listDownloads(), verb: 'GET', path: '/media/url/jobs'},
+  {name: 'removeDownload', call: (target: ElectronService): Promise<unknown> => target.removeDownload('job/1 a'), verb: 'DELETE', path: '/media/url/remove/job%2F1%20a'},
+  {name: 'revealDownload', call: (target: ElectronService): Promise<unknown> => target.revealDownload('job/1 a'), verb: 'POST', path: '/media/url/reveal/job%2F1%20a'},
   {name: 'removeFromPlaylist', call: (target: ElectronService): Promise<unknown> => target.removeFromPlaylist('track-abc'), verb: 'DELETE', path: '/playlist/remove/track-abc'},
   {name: 'clearPlaylist', call: (target: ElectronService): Promise<unknown> => target.clearPlaylist(), verb: 'DELETE', path: '/playlist/clear'},
   {name: 'selectTrack', call: (target: ElectronService): Promise<unknown> => target.selectTrack('track-xyz'), verb: 'POST', path: '/playlist/select/track-xyz'},
@@ -1575,7 +1580,7 @@ const REQUEST_CASES: readonly RequestCase[] = [
 
 /** The methods that surface a server failure as "HTTP <status>: <statusText>". */
 const STATUS_TEXT_CASES: readonly RequestCase[] = REQUEST_CASES.filter(
-  (requestCase: RequestCase): boolean => !requestCase.name.startsWith('getUrlInfo') && !requestCase.name.startsWith('downloadUrl'),
+  (requestCase: RequestCase): boolean => !['getUrlInfo', 'downloadUrl', 'queueDownload'].some((name: string): boolean => requestCase.name.startsWith(name)),
 );
 
 /** The methods that resolve to nothing whatever the server answers. */
@@ -1587,6 +1592,7 @@ const VOID_METHOD_NAMES: readonly string[] = [
 /** The methods that hand back the server's JSON body untouched. */
 const PASS_THROUGH_METHOD_NAMES: readonly string[] = [
   'getPlayerState', 'getPlaylist', 'addToPlaylist', 'getUrlInfo', 'downloadUrl', 'cancelDownload', 'loadPlaylistFromFile', 'getMediaInfo',
+  'queueDownload', 'listDownloads', 'removeDownload', 'revealDownload',
 ];
 
 /**
@@ -2129,6 +2135,12 @@ describe('ElectronService public surface', (): void => {
       fetchMock.mockResolvedValueOnce(jsonResponse({error: 'Unsupported URL'}, 400, 'Bad Request'));
 
       await expect(service.getUrlInfo('https://example.com/v')).rejects.toThrow(new Error('Unsupported URL'));
+    });
+
+    it('should reject queueDownload with the server\'s own error message', async (): Promise<void> => {
+      fetchMock.mockResolvedValueOnce(jsonResponse({error: 'No URL provided'}, 400, 'Bad Request'));
+
+      await expect(service.queueDownload(' ')).rejects.toThrow(new Error('No URL provided'));
     });
 
     it('should reject getUrlInfo with the bare status when the error body has no message', async (): Promise<void> => {
@@ -3468,6 +3480,35 @@ describe('ElectronService public surface', (): void => {
       sse.emitJson('download:complete', createJob({status: 'done', progress: 1, filePath: null}));
 
       expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('should only save, not play, a download from the Downloads window', (): void => {
+      sse.emitJson('download:complete', createJob({origin: 'downloads', status: 'done', progress: 1, filePath: '/downloads/Clip.mp4'}));
+
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('should tell download subscribers about every update and removal, in order', (): void => {
+      const updates: DownloadUpdate[] = [];
+      service.onDownloadUpdate((update: DownloadUpdate): void => { updates.push(update); });
+      const first: DownloadJob = createJob({id: 'a', origin: 'downloads'});
+      const second: DownloadJob = createJob({id: 'b', origin: 'downloads', status: 'error', errorMessage: 'Nope'});
+
+      sse.emitJson('download:progress', first);
+      sse.emitJson('download:error', second);
+      sse.emitJson('download:removed', {id: 'a'});
+
+      expect(updates).toEqual([{kind: 'job', job: first}, {kind: 'job', job: second}, {kind: 'removed', id: 'a'}]);
+    });
+
+    it('should stop telling a subscriber once it unsubscribes', (): void => {
+      const listener = vi.fn<(update: DownloadUpdate) => void>();
+      const unsubscribe: () => void = service.onDownloadUpdate(listener);
+
+      unsubscribe();
+      sse.emitJson('download:progress', createJob());
+
+      expect(listener).not.toHaveBeenCalled();
     });
 
     it.each([

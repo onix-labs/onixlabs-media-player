@@ -144,6 +144,7 @@ const REQUESTS: readonly RequestCase[] = [
   { method: 'openPlaylistDialog', args: [], channel: 'dialog:openPlaylist' },
   { method: 'savePlaylistDialog', args: [], channel: 'dialog:savePlaylist' },
   { method: 'saveMediaDialog', args: [{ title: 'A Video', format: 'video' }], channel: 'dialog:saveMedia' },
+  { method: 'openFolderDialog', args: [{ title: 'Choose Download Folder', defaultPath: '' }], channel: 'dialog:openFolder' },
   { method: 'openSubtitleDialog', args: [], channel: 'dialog:openSubtitle' },
   { method: 'openSoundFontDialog', args: [], channel: 'dialog:openSoundFont' },
   { method: 'getServerPort', args: [], channel: 'app:getServerPort' },

@@ -40,6 +40,14 @@ import type {MenuActions} from './menu-events.service';
 export type {MediaInfo, PlaylistItem, PlaylistState, SubtitleTrack, AudioTrack, UrlMediaInfo, UrlMediaFormat, DownloadJob};
 
 /**
+ * A change to the download jobs: a job's new state, or a job removed from
+ * the Downloads window's list.
+ */
+export type DownloadUpdate =
+  | {readonly kind: 'job'; readonly job: DownloadJob}
+  | {readonly kind: 'removed'; readonly id: string};
+
+/**
  * Service that manages communication with Electron and the media server.
  *
  * This service is provided at the root level (singleton) and handles:
@@ -222,6 +230,9 @@ export class ElectronService implements OnDestroy {
   /** Callback for dependency install progress updates (registered by DependencyService) */
   private readonly dependencyProgressCallbacks: Array<(progress: unknown) => void> = [];
 
+  /** Subscribers told about every download job update, and every removal */
+  private readonly downloadUpdateCallbacks: Array<(update: DownloadUpdate) => void> = [];
+
   /** Cleanup function for OS file open listener */
   private osOpenFileCleanup: (() => void) | null = null;
 
@@ -331,6 +342,21 @@ export class ElectronService implements OnDestroy {
    */
   public onDependencyProgressUpdate(callback: (progress: unknown) => void): () => void {
     return this.addSubscriber(this.dependencyProgressCallbacks, callback);
+  }
+
+  /**
+   * Registers a callback told about every download job update, and about jobs
+   * removed from the Downloads window's list.
+   *
+   * Unlike the {@link downloadJob} signal, which only holds the latest job,
+   * this sees every event, so a window tracking several downloads at once
+   * never misses one finishing.
+   *
+   * @param callback - Function to call with each update
+   * @returns A function that removes this subscription
+   */
+  public onDownloadUpdate(callback: (update: DownloadUpdate) => void): () => void {
+    return this.addSubscriber(this.downloadUpdateCallbacks, callback);
   }
 
   /**
@@ -774,19 +800,22 @@ export class ElectronService implements OnDestroy {
         const job: DownloadJob | null = this.safeParseJSON<DownloadJob | null>(payload, null);
         if (job) {
           this.downloadJob.set(job);
+          this.notifySubscribers(this.downloadUpdateCallbacks, {kind: 'job', job});
         }
       });
     },
 
-    // URL download complete — add the finished file to the playlist and play it.
-    // Only the main window performs the add: SSE is broadcast to every window
-    // (e.g. the Open URL window), so guarding here avoids a double-add.
+    // URL download complete — an Open URL download is added to the playlist
+    // and played; the Downloads window only saves files. Only the main window
+    // performs the add: SSE is broadcast to every window (e.g. the Open URL
+    // window), so guarding here avoids a double-add.
     'download:complete': (payload: string): void => {
       this.ngZone.run((): void => {
         const job: DownloadJob | null = this.safeParseJSON<DownloadJob | null>(payload, null);
         if (job) {
           this.downloadJob.set(job);
-          if (job.filePath && this.isMainWindow) {
+          this.notifySubscribers(this.downloadUpdateCallbacks, {kind: 'job', job});
+          if (job.filePath && job.origin !== 'downloads' && this.isMainWindow) {
             this.runInBackground('Add downloaded file', this.addFilesWithAutoPlay([job.filePath]));
           }
         }
@@ -799,6 +828,17 @@ export class ElectronService implements OnDestroy {
         const job: DownloadJob | null = this.safeParseJSON<DownloadJob | null>(payload, null);
         if (job) {
           this.downloadJob.set(job);
+          this.notifySubscribers(this.downloadUpdateCallbacks, {kind: 'job', job});
+        }
+      });
+    },
+
+    // A job was removed from the Downloads window's list
+    'download:removed': (payload: string): void => {
+      this.ngZone.run((): void => {
+        const data: {id?: unknown} = this.safeParseJSON<{id?: unknown}>(payload, {});
+        if (typeof data.id === 'string') {
+          this.notifySubscribers(this.downloadUpdateCallbacks, {kind: 'removed', id: data.id});
         }
       });
     },
@@ -872,6 +912,17 @@ export class ElectronService implements OnDestroy {
    */
   public saveMediaDialog(title: string, format: UrlMediaFormat): Promise<string | null> {
     return this.windowIpc.saveMediaDialog(title, format);
+  }
+
+  /**
+   * Opens a native folder picker.
+   *
+   * @param title - The dialog's title
+   * @param defaultPath - The folder it starts in, or '' for the system Downloads folder
+   * @returns Promise resolving to the chosen folder, or null if cancelled
+   */
+  public openFolderDialog(title: string, defaultPath: string): Promise<string | null> {
+    return this.windowIpc.openFolderDialog(title, defaultPath);
   }
 
   /**
@@ -1246,6 +1297,46 @@ export class ElectronService implements OnDestroy {
    */
   public cancelDownload(jobId: string): Promise<{cancelled: boolean}> {
     return this.playerApi.cancelDownload(jobId);
+  }
+
+  /**
+   * Queues a download from the Downloads window. The folder, format and
+   * quality come from the download settings; updates arrive through
+   * {@link onDownloadUpdate}.
+   *
+   * @param url - The page URL to download
+   * @returns The created job id
+   */
+  public queueDownload(url: string): Promise<{jobId: string}> {
+    return this.playerApi.queueDownload(url);
+  }
+
+  /**
+   * Lists the Downloads window's jobs, oldest first.
+   *
+   * @returns The jobs, including those started before the window was opened
+   */
+  public listDownloads(): Promise<DownloadJob[]> {
+    return this.playerApi.listDownloads();
+  }
+
+  /**
+   * Removes a finished, failed or cancelled job from the Downloads window's
+   * list. The downloaded file stays on disk.
+   *
+   * @param jobId - The download job id to remove
+   */
+  public removeDownload(jobId: string): Promise<{removed: boolean}> {
+    return this.playerApi.removeDownload(jobId);
+  }
+
+  /**
+   * Shows a finished download in the system file manager.
+   *
+   * @param jobId - The download job id whose file to show
+   */
+  public revealDownload(jobId: string): Promise<{revealed: boolean}> {
+    return this.playerApi.revealDownload(jobId);
   }
 
   // ============================================================================

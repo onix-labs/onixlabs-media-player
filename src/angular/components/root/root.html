@@ -10,6 +10,9 @@
 } @else if (isOpenUrlWindow) {
   <!-- Standalone Open URL window -->
   <app-open-url-dialog/>
+} @else if (isDownloadsWindow) {
+  <!-- Standalone Downloads window -->
+  <app-downloads-dialog/>
 } @else {
   <!-- Main application window -->
   @if (isHelpMode()) {

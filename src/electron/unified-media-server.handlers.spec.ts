@@ -34,6 +34,7 @@ import http from 'http';
 import type { DependencyId, DependencyState, DependencyStatus, InstallProgress, SoundFontInfo } from './dependency-manager.js';
 import type { StreamSources } from './media-download-manager.js';
 import type { DownloadJob, MediaInfo, PlaybackState, UrlMediaFormat, UrlMediaInfo } from './media-types.js';
+import type { AppSettings } from './settings-manager.js';
 
 // ============================================================================
 // Mocks — must be defined before importing the module under test
@@ -70,7 +71,12 @@ interface Harness {
     cancelDownload: Mock<(id: string) => boolean>;
     getJob: Mock<(id: string) => DownloadJob | undefined>;
     resolveStreamSources: Mock<(url: string, format: UrlMediaFormat, maxHeight: number | null) => Promise<StreamSources>>;
+    queueDownload: Mock<(url: string, format: UrlMediaFormat, maxHeight: number | null, folder: string, onUpdate: DownloadListener) => string>;
+    listJobs: Mock<(origin: string) => DownloadJob[]>;
+    removeJob: Mock<(id: string) => boolean>;
   };
+  /** Electron's shell.showItemInFolder. */
+  showItemInFolder: Mock<(fullPath: string) => void>;
   deps: {
     constructions: Array<{ platform: string; userDataPath: string; options: DependencyOptionsProbe }>;
     /** What `getState` reports; tests mutate it to simulate installs. */
@@ -96,7 +102,11 @@ const harness: Harness = vi.hoisted((): Harness => ({
     cancelDownload: vi.fn(),
     getJob: vi.fn(),
     resolveStreamSources: vi.fn(),
+    queueDownload: vi.fn(),
+    listJobs: vi.fn(),
+    removeJob: vi.fn(),
   },
+  showItemInFolder: vi.fn(),
   deps: {
     constructions: [],
     state: { ffmpegInstalled: true, fluidsynthInstalled: true, ytdlpInstalled: false, trackerSupport: true },
@@ -113,10 +123,16 @@ const harness: Harness = vi.hoisted((): Harness => ({
 
 vi.mock('electron', () => ({
   app: {
-    getPath: (name: string): string => (name === 'userData' ? harness.paths.userData : harness.paths.temp),
+    getPath: (name: string): string => {
+      if (name === 'userData') return harness.paths.userData;
+      return name === 'downloads' ? '/Users/test/Downloads' : harness.paths.temp;
+    },
   },
   net: {
     fetch: harness.netFetch,
+  },
+  shell: {
+    showItemInFolder: harness.showItemInFolder,
   },
 }));
 
@@ -147,6 +163,9 @@ vi.mock('./media-download-manager.js', () => ({
     public readonly cancelDownload: Harness['download']['cancelDownload'] = harness.download.cancelDownload;
     public readonly getJob: Harness['download']['getJob'] = harness.download.getJob;
     public readonly resolveStreamSources: Harness['download']['resolveStreamSources'] = harness.download.resolveStreamSources;
+    public readonly queueDownload: Harness['download']['queueDownload'] = harness.download.queueDownload;
+    public readonly listJobs: Harness['download']['listJobs'] = harness.download.listJobs;
+    public readonly removeJob: Harness['download']['removeJob'] = harness.download.removeJob;
 
     public constructor(
       getYtDlpPath: () => string | null,
@@ -275,6 +294,10 @@ function resetFakes(): void {
   harness.download.cancelDownload.mockReset();
   harness.download.getJob.mockReset();
   harness.download.resolveStreamSources.mockReset();
+  harness.download.queueDownload.mockReset();
+  harness.download.listJobs.mockReset().mockReturnValue([]);
+  harness.download.removeJob.mockReset();
+  harness.showItemInFolder.mockReset();
 
   harness.deps.state = { ffmpegInstalled: true, fluidsynthInstalled: true, ytdlpInstalled: false, trackerSupport: true };
   harness.deps.soundfonts = [];
@@ -494,6 +517,7 @@ function makeJob(overrides: Partial<DownloadJob> = {}): DownloadJob {
     id: 'job-1',
     url: 'https://example.com/watch?v=1',
     format: 'video',
+    origin: 'open-url',
     status: 'downloading',
     progress: 42,
     title: 'A video',
@@ -806,6 +830,11 @@ describe('UnifiedMediaServer handlers', () => {
       ['POST', '/media/url/resolve'],
       ['GET', '/media/url/status/job-1'],
       ['POST', '/media/url/cancel/job-1'],
+      ['POST', '/media/url/queue'],
+      ['GET', '/media/url/jobs'],
+      ['DELETE', '/media/url/remove/job-1'],
+      ['POST', '/media/url/reveal/job-1'],
+      ['PUT', '/settings/downloads'],
       ['GET', '/events'],
     ])('requires the token for %s %s', async (method: string, urlPath: string) => {
       const res: Response = await fetch(`${baseUrl}${urlPath}`, { method });
@@ -1890,6 +1919,119 @@ describe('UnifiedMediaServer handlers', () => {
       notify(job);
 
       expect((await stream.next('download:progress')).data).toEqual(job);
+    });
+  });
+
+  describe('the Downloads window', () => {
+    afterEach(() => {
+      server.getSettingsManager().updateDownloadSettings({ folder: '', format: 'video', quality: 'best' });
+    });
+
+    it('queues a link with the default settings: best video into the system Downloads folder', async () => {
+      harness.download.queueDownload.mockReturnValue('job-7');
+
+      const { status, body } = await request('POST', '/media/url/queue', { url: ' https://example.com/watch?v=1 ' });
+
+      expect(status).toBe(200);
+      expect(body).toEqual({ jobId: 'job-7' });
+      expect(harness.download.queueDownload).toHaveBeenCalledExactlyOnceWith('https://example.com/watch?v=1', 'video', null, '/Users/test/Downloads', expect.any(Function));
+    });
+
+    it('queues a link with the chosen folder, format and height', async () => {
+      harness.download.queueDownload.mockReturnValue('job-7');
+      const folder: string = path.join(suiteRoot, 'media');
+      await request('PUT', '/settings/downloads', { folder, format: 'audio', quality: '720p' });
+
+      await request('POST', '/media/url/queue', { url: 'https://example.com/watch?v=1' });
+
+      expect(harness.download.queueDownload).toHaveBeenCalledExactlyOnceWith('https://example.com/watch?v=1', 'audio', 720, folder, expect.any(Function));
+    });
+
+    it('rejects a queue request without a link', async () => {
+      const { status, body } = await request('POST', '/media/url/queue', { url: '  ' });
+
+      expect(status).toBe(400);
+      expect(body).toEqual({ error: 'No URL provided' });
+      expect(harness.download.queueDownload).not.toHaveBeenCalled();
+    });
+
+    it('broadcasts the queued job as it changes', async () => {
+      harness.download.queueDownload.mockReturnValue('job-1');
+      const stream: EventStream = await connect();
+      await request('POST', '/media/url/queue', { url: 'https://example.com/watch?v=1' });
+      const notify: DownloadListener = harness.download.queueDownload.mock.calls[0][4];
+      const job: DownloadJob = makeJob({ origin: 'downloads', status: 'resolving', progress: null });
+
+      notify(job);
+
+      expect((await stream.next('download:progress')).data).toEqual(job);
+    });
+
+    it('lists only the Downloads window\'s jobs', async () => {
+      const jobs: DownloadJob[] = [makeJob({ origin: 'downloads' })];
+      harness.download.listJobs.mockReturnValue(jobs);
+
+      const { status, body } = await request('GET', '/media/url/jobs');
+
+      expect(status).toBe(200);
+      expect(body).toEqual(jobs);
+      expect(harness.download.listJobs).toHaveBeenCalledWith('downloads');
+    });
+
+    it('removes a finished job and tells every window', async () => {
+      harness.download.removeJob.mockReturnValue(true);
+      const stream: EventStream = await connect();
+
+      const { status, body } = await request('DELETE', '/media/url/remove/job%201');
+
+      expect(status).toBe(200);
+      expect(body).toEqual({ removed: true });
+      expect(harness.download.removeJob).toHaveBeenCalledWith('job 1');
+      expect((await stream.next('download:removed')).data).toEqual({ id: 'job 1' });
+    });
+
+    it('answers 404 for a job it cannot remove', async () => {
+      harness.download.removeJob.mockReturnValue(false);
+
+      const { status, body } = await request('DELETE', '/media/url/remove/job-1');
+
+      expect(status).toBe(404);
+      expect(body).toEqual({ removed: false });
+    });
+
+    it('shows a downloaded file in its folder', async () => {
+      const filePath: string = path.join(suiteRoot, 'shown.mp4');
+      fs.writeFileSync(filePath, '');
+      harness.download.getJob.mockReturnValue(makeJob({ status: 'done', filePath }));
+
+      const { status, body } = await request('POST', '/media/url/reveal/job-1');
+
+      expect(status).toBe(200);
+      expect(body).toEqual({ revealed: true });
+      expect(harness.showItemInFolder).toHaveBeenCalledWith(filePath);
+    });
+
+    it.each([
+      ['an unknown job', undefined],
+      ['a job with no file yet', makeJob({ filePath: null })],
+      ['a job whose file has gone', makeJob({ status: 'done', filePath: '/nowhere/gone.mp4' })],
+    ])('answers 404, revealing nothing, for %s', async (_label: string, job: DownloadJob | undefined) => {
+      harness.download.getJob.mockReturnValue(job);
+
+      const { status } = await request('POST', '/media/url/reveal/job-1');
+
+      expect(status).toBe(404);
+      expect(harness.showItemInFolder).not.toHaveBeenCalled();
+    });
+
+    it('stores download settings and tells every window', async () => {
+      const stream: EventStream = await connect();
+
+      const { status } = await request('PUT', '/settings/downloads', { format: 'audio' });
+
+      expect(status).toBe(200);
+      expect(server.getSettingsManager().getSettings().downloads.format).toBe('audio');
+      expect(((await stream.next('settings:updated')).data as AppSettings).downloads.format).toBe('audio');
     });
   });
 
