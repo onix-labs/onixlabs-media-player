@@ -587,6 +587,7 @@ const WIZARD_TITLE: string = 'ONIXPlayer Setup';
 const CONFIG_TITLE: string = 'ONIXPlayer Configuration';
 const ABOUT_TITLE: string = 'About ONIXPlayer';
 const OPEN_URL_TITLE: string = 'Open URL';
+const DOWNLOADS_TITLE: string = 'Downloads';
 
 /** The promise returned by main.ts's initializer once `ready()` has run. */
 let initialized: Promise<void> = Promise.resolve();
@@ -1893,6 +1894,36 @@ describe('main', (): void => {
     });
   });
 
+  describe('Downloads window', (): void => {
+    it('should open the downloads view from the File > Download menu item', async (): Promise<void> => {
+      await boot({config: {packaged: true}});
+
+      menuCallbacks()['onShowDownloads']();
+
+      expect(windowTitled(DOWNLOADS_TITLE).loadURL).toHaveBeenCalledWith(`${APP_ORIGIN}/?window=downloads`);
+    });
+
+    it('should focus the open window rather than opening a second', async (): Promise<void> => {
+      await boot();
+      menuCallbacks()['onShowDownloads']();
+
+      menuCallbacks()['onShowDownloads']();
+
+      expect(windowsTitled(DOWNLOADS_TITLE)).toHaveLength(1);
+      expect(windowTitled(DOWNLOADS_TITLE).focus).toHaveBeenCalledTimes(1);
+    });
+
+    it('should open a new window after the previous one was closed', async (): Promise<void> => {
+      await boot();
+      menuCallbacks()['onShowDownloads']();
+      windowTitled(DOWNLOADS_TITLE).close();
+
+      menuCallbacks()['onShowDownloads']();
+
+      expect(windowsTitled(DOWNLOADS_TITLE)).toHaveLength(2);
+    });
+  });
+
   describe('core IPC handlers', (): void => {
     it('should report the media server port', async (): Promise<void> => {
       await boot();
@@ -2091,6 +2122,7 @@ describe('main', (): void => {
       {channel: 'dialog:savePlaylist', args: [], show: 'showSaveDialog'},
       {channel: 'dialog:openSubtitle', args: [], show: 'showOpenDialog'},
       {channel: 'dialog:saveMedia', args: [{title: 'Clip', format: 'video'}], show: 'showSaveDialog'},
+      {channel: 'dialog:openFolder', args: [{title: 'Choose', defaultPath: '/Users/me'}], show: 'showOpenDialog'},
     ] as const)('should attach $channel to the window that asked for it', async ({channel, args, show}): Promise<void> => {
       await boot();
       await invoke('window:showConfigurationWindow');
@@ -2108,6 +2140,7 @@ describe('main', (): void => {
       {channel: 'dialog:savePlaylist', args: [], expected: null},
       {channel: 'dialog:openSubtitle', args: [], expected: null},
       {channel: 'dialog:saveMedia', args: [{title: 'Clip', format: 'video'}], expected: null},
+      {channel: 'dialog:openFolder', args: [{title: 'Choose', defaultPath: '/Users/me'}], expected: null},
     ])('should answer $channel with an empty result and no dialog once the main window is gone', async ({channel, args, expected}): Promise<void> => {
       await boot({config: {openDialogResult: {canceled: false, filePaths: ['/x']}, saveDialogResult: {canceled: false, filePath: '/x'}}});
       mainWindow().destroy();

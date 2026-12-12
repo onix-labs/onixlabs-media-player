@@ -84,6 +84,11 @@ function createTestSettings(overrides: Partial<AppSettings> = {}): AppSettings {
       audioBitrate: 192,
       hardwareAcceleration: 'auto',
     },
+    downloads: {
+      folder: '',
+      format: 'video',
+      quality: 'best',
+    },
     appearance: {
       theme: 'glass',
       macOSVisualEffectState: 'active',

@@ -33,6 +33,7 @@ import {HelpTopicsView} from '../help/help-topics-view/help-topics-view';
 import {MiniplayerControls} from '../miniplayer/miniplayer-controls';
 import {SetupWizard} from '../setup-wizard/setup-wizard';
 import {OpenUrlDialog} from '../open-url-dialog/open-url-dialog';
+import {DownloadsDialog} from '../downloads-dialog/downloads-dialog';
 import {ElectronService} from '../../services/electron.service';
 import {MediaPlayerService} from '../../services/media-player.service';
 import {SettingsService, type PlayerTheme, type VideoAspectMode} from '../../services/settings.service';
@@ -62,7 +63,7 @@ import {buildFileDialogFilters} from '../../constants/media.constants';
  */
 @Component({
   selector: 'app-root',
-  imports: [LayoutHeader, LayoutOutlet, LayoutControls, ConfigurationView, AboutView, HelpTopicsView, MiniplayerControls, SetupWizard, OpenUrlDialog],
+  imports: [LayoutHeader, LayoutOutlet, LayoutControls, ConfigurationView, AboutView, HelpTopicsView, MiniplayerControls, SetupWizard, OpenUrlDialog, DownloadsDialog],
   templateUrl: './root.html',
   styleUrl: './root.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -114,11 +115,19 @@ export class Root implements OnDestroy {
   public readonly isOpenUrlWindow: boolean = new URLSearchParams(window.location.search).get('window') === 'open-url';
 
   /**
+   * Whether this is the standalone Downloads window.
+   *
+   * Checked once at startup by looking for ?window=downloads in the URL.
+   * When true, only the DownloadsDialog is rendered (no header, outlet, controls).
+   */
+  public readonly isDownloadsWindow: boolean = new URLSearchParams(window.location.search).get('window') === 'downloads';
+
+  /**
    * Whether this window wears the ONIXLabs brand style, Pebble, rather than
    * the player's glass. Every window but the main player does.
    */
   public readonly isPebbleWindow: boolean =
-    this.isConfigurationWindow || this.isAboutWindow || this.isSetupWizardWindow || this.isOpenUrlWindow;
+    this.isConfigurationWindow || this.isAboutWindow || this.isSetupWizardWindow || this.isOpenUrlWindow || this.isDownloadsWindow;
 
   /** Service for dependency state */
   private readonly deps: DependencyService = inject(DependencyService);

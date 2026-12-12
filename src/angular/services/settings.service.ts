@@ -10,6 +10,7 @@
  * - Playback: volume, crossfade, skip duration, aspect mode, preferred audio language
  * - Subtitles: font size, colors, shadow effects
  * - Transcoding: video quality, audio bitrate
+ * - Downloads: folder, format and quality used by the Downloads window
  * - Visualization: default type, frame rate, FFT size, render resolution, crossfade
  *
  * @module app/services/settings.service
@@ -275,6 +276,46 @@ export interface TranscodingSettings {
 }
 
 /**
+ * What the Downloads window saves: an MP4 video, or an MP3 of the audio only.
+ */
+export type DownloadFormat = 'video' | 'audio';
+
+/**
+ * Highest video resolution the Downloads window fetches; 'best' takes the
+ * highest the source offers.
+ */
+export type DownloadQuality = 'best' | '2160p' | '1440p' | '1080p' | '720p' | '480p' | '360p';
+
+/**
+ * Settings the Downloads window downloads with.
+ */
+export interface DownloadSettings {
+  /** Absolute path of the folder downloads are saved in; '' for the system Downloads folder */
+  readonly folder: string;
+  /** Video (MP4) or audio (MP3) */
+  readonly format: DownloadFormat;
+  /** Highest video resolution */
+  readonly quality: DownloadQuality;
+}
+
+/** Download format options for the settings UI, in display order. */
+export const DOWNLOAD_FORMAT_OPTIONS: readonly {value: DownloadFormat; label: string}[] = [
+  {value: 'video', label: 'Video (MP4)'},
+  {value: 'audio', label: 'Audio (MP3)'},
+];
+
+/** Download quality options for the settings UI, in display order. */
+export const DOWNLOAD_QUALITY_OPTIONS: readonly {value: DownloadQuality; label: string}[] = [
+  {value: 'best', label: 'Best available'},
+  {value: '2160p', label: '2160p (4K)'},
+  {value: '1440p', label: '1440p'},
+  {value: '1080p', label: '1080p'},
+  {value: '720p', label: '720p'},
+  {value: '480p', label: '480p'},
+  {value: '360p', label: '360p'},
+];
+
+/**
  * macOS visual effect state.
  */
 export type MacOSVisualEffectState = 'followWindow' | 'active' | 'inactive';
@@ -385,6 +426,8 @@ export interface AppSettings {
   readonly playback: PlaybackSettings;
   /** Transcoding settings */
   readonly transcoding: TranscodingSettings;
+  /** Downloads window settings */
+  readonly downloads: DownloadSettings;
   /** Appearance settings (platform-specific) */
   readonly appearance: AppearanceSettings;
   /** Subtitle appearance settings */
@@ -472,6 +515,11 @@ const DEFAULT_SETTINGS: AppSettings = {
     videoQuality: 'medium',
     audioBitrate: 192,
     hardwareAcceleration: 'auto',
+  },
+  downloads: {
+    folder: '',
+    format: 'video',
+    quality: 'best',
   },
   appearance: {
     // Placeholder until the server's settings arrive, which carry the real
@@ -896,6 +944,21 @@ export class SettingsService implements OnDestroy {
   /** Hardware acceleration mode for video transcoding */
   public readonly hardwareAcceleration: ReturnType<typeof computed<HardwareAcceleration>> = computed(
     (): HardwareAcceleration => this.settings().transcoding?.hardwareAcceleration ?? 'auto'
+  );
+
+  /** Folder the Downloads window saves into; '' for the system Downloads folder */
+  public readonly downloadFolder: ReturnType<typeof computed<string>> = computed(
+    (): string => this.settings().downloads?.folder ?? ''
+  );
+
+  /** What the Downloads window saves: video (MP4) or audio (MP3) */
+  public readonly downloadFormat: ReturnType<typeof computed<DownloadFormat>> = computed(
+    (): DownloadFormat => this.settings().downloads?.format ?? 'video'
+  );
+
+  /** Highest video resolution the Downloads window fetches */
+  public readonly downloadQuality: ReturnType<typeof computed<DownloadQuality>> = computed(
+    (): DownloadQuality => this.settings().downloads?.quality ?? 'best'
   );
 
   /** Video aspect mode for video playback */
@@ -1548,6 +1611,41 @@ export class SettingsService implements OnDestroy {
       return;
     }
     await this.updateSetting('transcoding', 'hardwareAcceleration', mode);
+  }
+
+  /**
+   * Sets the folder the Downloads window saves into.
+   *
+   * @param folder - Absolute path of the folder, or '' for the system Downloads folder
+   */
+  public async setDownloadFolder(folder: string): Promise<void> {
+    await this.updateSetting('downloads', 'folder', folder);
+  }
+
+  /**
+   * Sets what the Downloads window saves.
+   *
+   * @param format - 'video' (MP4) or 'audio' (MP3)
+   */
+  public async setDownloadFormat(format: DownloadFormat): Promise<void> {
+    if (!DOWNLOAD_FORMAT_OPTIONS.some((option: {value: DownloadFormat}): boolean => option.value === format)) {
+      console.error(`[SettingsService] Invalid download format: ${format}`);
+      return;
+    }
+    await this.updateSetting('downloads', 'format', format);
+  }
+
+  /**
+   * Sets the highest video resolution the Downloads window fetches.
+   *
+   * @param quality - 'best', or a height such as '1080p'
+   */
+  public async setDownloadQuality(quality: DownloadQuality): Promise<void> {
+    if (!DOWNLOAD_QUALITY_OPTIONS.some((option: {value: DownloadQuality}): boolean => option.value === quality)) {
+      console.error(`[SettingsService] Invalid download quality: ${quality}`);
+      return;
+    }
+    await this.updateSetting('downloads', 'quality', quality);
   }
 
   /**

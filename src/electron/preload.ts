@@ -47,6 +47,19 @@ export interface SaveMediaDialogOptions {
 }
 
 /**
+ * Options for the native folder picker.
+ *
+ * @property title - The dialog's title
+ * @property defaultPath - The folder it starts in, or '' for the system Downloads folder
+ */
+export interface OpenFolderDialogOptions {
+  /** The dialog's title */
+  readonly title: string;
+  /** The folder the dialog starts in, or '' for the system Downloads folder */
+  readonly defaultPath: string;
+}
+
+/**
  * API exposed to the renderer process via window.mediaPlayer.
  *
  * This interface defines the complete set of functionality available to the
@@ -96,6 +109,14 @@ export interface MediaPlayerAPI {
    * @returns Promise resolving to the chosen file path, or null if cancelled
    */
   readonly saveMediaDialog: (options: Readonly<SaveMediaDialogOptions>) => Promise<string | null>;
+
+  /**
+   * Opens a native folder picker.
+   *
+   * @param options - The dialog's title, and the folder it starts in ('' for the system Downloads folder)
+   * @returns Promise resolving to the chosen folder, or null if cancelled
+   */
+  readonly openFolderDialog: (options: Readonly<OpenFolderDialogOptions>) => Promise<string | null>;
 
   /**
    * Opens a native dialog to select an external subtitle file.
@@ -476,6 +497,7 @@ const api: MediaPlayerAPI = {
   openPlaylistDialog: (): Promise<string | null> => ipcRenderer.invoke('dialog:openPlaylist'),
   savePlaylistDialog: (): Promise<string | null> => ipcRenderer.invoke('dialog:savePlaylist'),
   saveMediaDialog: (options: Readonly<SaveMediaDialogOptions>): Promise<string | null> => ipcRenderer.invoke('dialog:saveMedia', options),
+  openFolderDialog: (options: Readonly<OpenFolderDialogOptions>): Promise<string | null> => ipcRenderer.invoke('dialog:openFolder', options),
   openSubtitleDialog: (): Promise<string | null> => ipcRenderer.invoke('dialog:openSubtitle'),
   openSoundFontDialog: (): Promise<string[]> => ipcRenderer.invoke('dialog:openSoundFont'),
   getPathForFile: (file: Readonly<File>): string => webUtils.getPathForFile(file),

@@ -79,6 +79,7 @@ export interface MenuCallbacks {
   onShowHelp: () => void;
   onOpenFile: () => void;
   onOpenUrl: () => void;
+  onShowDownloads: () => void;
   onOpenPlaylist: () => void;
   onOpenRecentFile: (filePath: string) => void;
   onOpenRecentPlaylist: (playlistPath: string) => void;
@@ -266,6 +267,14 @@ function buildMenu(callbacks: MenuCallbacks, state: MenuState): void {
       {
         label: 'Recent Items',
         submenu: buildRecentItemsSubmenu(callbacks, state)
+      },
+      {type: 'separator'},
+      {
+        // Downloads only save files, so this stays available whatever the
+        // player is doing.
+        label: 'Download...',
+        accelerator: 'CmdOrCtrl+J',
+        click: callbacks.onShowDownloads
       },
       {type: 'separator'},
       {

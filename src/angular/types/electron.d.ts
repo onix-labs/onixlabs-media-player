@@ -92,6 +92,17 @@ export interface SaveMediaDialogOptions {
 }
 
 /**
+ * Options for the native folder picker.
+ */
+export interface OpenFolderDialogOptions {
+  /** The dialog's title. */
+  title: string;
+
+  /** The folder the dialog starts in, or '' for the system Downloads folder. */
+  defaultPath: string;
+}
+
+/**
  * Represents a subtitle track embedded in a media file.
  *
  * Subtitle tracks are detected via FFprobe and can be extracted
@@ -318,7 +329,10 @@ export interface UrlMediaInfo {
 export type UrlMediaFormat = 'video' | 'audio';
 
 /** Lifecycle status of a URL download job. */
-export type DownloadJobStatus = 'downloading' | 'done' | 'error' | 'cancelled';
+export type DownloadJobStatus = 'resolving' | 'downloading' | 'done' | 'error' | 'cancelled';
+
+/** Where a download job was started from: the Open URL window (played when done) or the Downloads window (only saved). */
+export type DownloadJobOrigin = 'open-url' | 'downloads';
 
 /**
  * State of a URL download job, delivered to the renderer via SSE.
@@ -330,6 +344,8 @@ export interface DownloadJob {
   url: string;
   /** Requested output format */
   format: UrlMediaFormat;
+  /** Where the job was started from; only 'open-url' jobs are played when done */
+  origin: DownloadJobOrigin;
   /** Current job status */
   status: DownloadJobStatus;
   /** Download progress as a fraction 0..1 (null until known) */
@@ -496,6 +512,13 @@ export interface MediaPlayerAPI {
    * @returns Promise resolving to the chosen file path, or null if cancelled
    */
   saveMediaDialog: (options: SaveMediaDialogOptions) => Promise<string | null>;
+
+  /**
+   * Opens a native folder picker.
+   * @param options - The dialog's title and starting folder
+   * @returns Promise resolving to the chosen folder, or null if cancelled
+   */
+  openFolderDialog: (options: OpenFolderDialogOptions) => Promise<string | null>;
 
   /**
    * Opens a native dialog to select an external subtitle file (.srt, .vtt, .ass, .ssa).

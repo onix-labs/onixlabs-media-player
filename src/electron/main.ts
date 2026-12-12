@@ -167,6 +167,9 @@ class Program {
   /** The "Open URL" window instance, null when closed */
   private openUrlWindow: BrowserWindow | null = null;
 
+  /** The Downloads window instance, null when closed */
+  private downloadsWindow: BrowserWindow | null = null;
+
   /** The setup wizard window instance, null when closed */
   private setupWizardWindow: BrowserWindow | null = null;
 
@@ -1062,6 +1065,76 @@ class Program {
   }
 
   /**
+   * Opens the Downloads window, where pasted or dropped links are downloaded
+   * with the download settings (folder, format and quality).
+   *
+   * Renders the Angular app with the ?window=downloads parameter. Downloads
+   * run in the media server, so closing the window does not stop them, and
+   * reopening it lists them again.
+   *
+   * If the window already exists, it is focused instead of creating a new one.
+   */
+  private showDownloadsWindow(): void {
+    if (this.downloadsWindow && !this.downloadsWindow.isDestroyed()) {
+      this.downloadsWindow.focus();
+      return;
+    }
+
+    const projectRoot: string = Program.getProjectRoot();
+    const preloadPath: string = path.join(projectRoot, "src", "electron", "dist", "preload.js");
+
+    this.downloadsWindow = new BrowserWindow({
+      width: 560,
+      height: 440,
+      minWidth: 440,
+      minHeight: 300,
+      useContentSize: true,
+      minimizable: true,
+      maximizable: false,
+      fullscreenable: false,
+      center: true,
+      show: false,
+      title: 'Downloads',
+      ...this.getPebbleWindowOptions(),
+      webPreferences: {
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: false,
+        preload: preloadPath,
+        zoomFactor: 1.0,
+        webSecurity: true,
+        devTools: Program.IS_DEVELOPMENT
+      }
+    });
+
+    this.hardenWindow(this.downloadsWindow);
+
+    this.downloadsWindow.setMenuBarVisibility(false);
+
+    const baseUrl: string = app.isPackaged
+      ? `http://127.0.0.1:${this.serverPort}/`
+      : Program.DEVELOPMENT_SERVER_URL;
+
+    void this.downloadsWindow.loadURL(`${baseUrl}?window=downloads`);
+
+    this.downloadsWindow.once('ready-to-show', (): void => {
+      this.downloadsWindow?.show();
+    });
+
+    this.downloadsWindow.on('closed', (): void => {
+      this.downloadsWindow = null;
+    });
+
+    // Prevent zoom shortcuts
+    this.downloadsWindow.webContents.on('before-input-event', (_event: Electron.Event, input: Electron.Input): void => {
+      if ((input.control || input.meta) && (input.key === '+' || input.key === '-' || input.key === '=' || input.key === '0')) {
+        _event.preventDefault();
+      }
+    });
+    this.downloadsWindow.webContents.setVisualZoomLevelLimits(1, 1);
+  }
+
+  /**
    * Shows the setup wizard window.
    *
    * The setup wizard guides users through initial application configuration
@@ -1592,6 +1665,34 @@ class Program {
       return result.filePath;
     });
 
+    // Choose folder dialog - used by Settings > Downloads to pick where
+    // downloads are saved
+    ipcMain.handle("dialog:openFolder", async (event: Readonly<Electron.IpcMainInvokeEvent>, options: Readonly<{
+      title: string;
+      defaultPath: string;
+    }>): Promise<string | null> => {
+      ipcLogger.debug('dialog:openFolder');
+      const parent: BrowserWindow | null = this.getDialogParent(event);
+      if (!parent) {
+        ipcLogger.warn('dialog:openFolder - no window available');
+        return null;
+      }
+
+      const result: Electron.OpenDialogReturnValue = await dialog.showOpenDialog(parent, {
+        title: options.title,
+        defaultPath: options.defaultPath || app.getPath('downloads'),
+        properties: ['openDirectory', 'createDirectory'],
+      });
+
+      if (result.canceled || result.filePaths.length === 0) {
+        ipcLogger.info('dialog:openFolder - cancelled');
+        return null;
+      }
+
+      ipcLogger.info(`dialog:openFolder - selected: ${result.filePaths[0]}`);
+      return result.filePaths[0];
+    });
+
     // Open external subtitle file dialog - scoped to subtitle formats
     ipcMain.handle("dialog:openSubtitle", async (event: Readonly<Electron.IpcMainInvokeEvent>): Promise<string | null> => {
       ipcLogger.debug('dialog:openSubtitle');
@@ -1948,6 +2049,9 @@ class Program {
       onOpenUrl: (): void => {
         this.showOpenUrlWindow();
       },
+      onShowDownloads: (): void => {
+        this.showDownloadsWindow();
+      },
       onOpenPlaylist: (): void => {
         this.window?.webContents.send('menu:openPlaylist');
       },
@@ -2115,6 +2219,11 @@ class Program {
       windowLogger.debug('Closing Open URL window');
       this.openUrlWindow.destroy();
       this.openUrlWindow = null;
+    }
+    if (this.downloadsWindow && !this.downloadsWindow.isDestroyed()) {
+      windowLogger.debug('Closing Downloads window');
+      this.downloadsWindow.destroy();
+      this.downloadsWindow = null;
     }
     if (this.setupWizardWindow && !this.setupWizardWindow.isDestroyed()) {
       windowLogger.debug('Closing setup wizard window');

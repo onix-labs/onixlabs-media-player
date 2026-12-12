@@ -51,6 +51,7 @@ vi.mock('./logger.js', () => ({
 import { SettingsManager } from './settings-manager.js';
 import { settingsLogger } from './logger.js';
 import type {
+  DownloadSettingsUpdate,
   AppSettings,
   WindowBounds,
   VisualizationSettingsUpdate,
@@ -1811,6 +1812,68 @@ describe('SettingsManager', () => {
   });
 
   // ===========================================================================
+  // Downloads
+  // ===========================================================================
+
+  describe('download settings', () => {
+    it('should default to best-quality video in the system Downloads folder', () => {
+      const settings: AppSettings = new SettingsManager().getSettings();
+
+      expect(settings.downloads).toEqual({ folder: '', format: 'video', quality: 'best' });
+    });
+
+    it('should accept an absolute folder, a format and a quality together', () => {
+      const result: AppSettings = new SettingsManager().updateDownloadSettings({
+        folder: '/Users/me/Videos', format: 'audio', quality: '720p',
+      });
+
+      expect(result.downloads).toEqual({ folder: '/Users/me/Videos', format: 'audio', quality: '720p' });
+    });
+
+    it('should keep the other fields when only one changes', () => {
+      const manager: SettingsManager = new SettingsManager();
+      manager.updateDownloadSettings({ folder: '/Users/me/Videos', quality: '1080p' });
+
+      const result: AppSettings = manager.updateDownloadSettings({ format: 'audio' });
+
+      expect(result.downloads).toEqual({ folder: '/Users/me/Videos', format: 'audio', quality: '1080p' });
+    });
+
+    it('should accept an empty folder, meaning the system Downloads folder', () => {
+      const manager: SettingsManager = new SettingsManager();
+      manager.updateDownloadSettings({ folder: '/Users/me/Videos' });
+
+      expect(manager.updateDownloadSettings({ folder: '' }).downloads.folder).toBe('');
+    });
+
+    it.each([
+      ['a relative folder', { folder: 'Videos' }],
+      ['an unknown format', { format: 'flac' }],
+      ['an unknown quality', { quality: '8k' }],
+    ])('should ignore the whole update for %s', (_label: string, update: object) => {
+      const result: AppSettings = new SettingsManager().updateDownloadSettings(update as DownloadSettingsUpdate);
+
+      expect(result.downloads).toEqual({ folder: '', format: 'video', quality: 'best' });
+    });
+
+    it('should load download settings from the settings file', () => {
+      writeSettingsFile({ version: 2, downloads: { folder: '/Volumes/Media', format: 'audio', quality: '480p' } });
+
+      const settings: AppSettings = new SettingsManager().getSettings();
+
+      expect(settings.downloads).toEqual({ folder: '/Volumes/Media', format: 'audio', quality: '480p' });
+    });
+
+    it('should replace invalid values in the settings file with defaults, keeping the valid ones', () => {
+      writeSettingsFile({ version: 2, downloads: { folder: 'relative', format: 'audio', quality: 42 } });
+
+      const settings: AppSettings = new SettingsManager().getSettings();
+
+      expect(settings.downloads).toEqual({ folder: '', format: 'audio', quality: 'best' });
+    });
+  });
+
+  // ===========================================================================
   // Appearance: colour scheme
   // ===========================================================================
 
@@ -2894,7 +2957,7 @@ describe('SettingsManager', () => {
       manager.flush();
 
       expect(Object.keys(readSettingsFile()).sort()).toEqual([
-        'appearance', 'application', 'equalizer', 'playback', 'recentItems', 'subtitles',
+        'appearance', 'application', 'downloads', 'equalizer', 'playback', 'recentItems', 'subtitles',
         'transcoding', 'version', 'videoAdjustments', 'visualization', 'windowState',
       ]);
     });

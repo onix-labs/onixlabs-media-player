@@ -26,7 +26,7 @@ import {signal, type WritableSignal} from '@angular/core';
 
 import {ConfigurationView} from './configuration-view';
 import {SettingsService} from '../../../services/settings.service';
-import type {AccentColor, AudioBitrate, ColorScheme, CrossfadeDuration, CrossfadeStyle, FftSize, HardwareAcceleration, MacOSVisualEffectState, PlayerTheme, PreferredAudioLanguage, PreferredSubtitleLanguage, RenderResolution, SeekMode, SubtitleFontFamily, VideoAspectMode, VideoQuality} from '../../../services/settings.service';
+import type {AccentColor, AudioBitrate, DownloadFormat, DownloadQuality, ColorScheme, CrossfadeDuration, CrossfadeStyle, FftSize, HardwareAcceleration, MacOSVisualEffectState, PlayerTheme, PreferredAudioLanguage, PreferredSubtitleLanguage, RenderResolution, SeekMode, SubtitleFontFamily, VideoAspectMode, VideoQuality} from '../../../services/settings.service';
 import {ElectronService} from '../../../services/electron.service';
 import {DependencyService} from '../../../services/dependency.service';
 import type {DependencyState, DependencyStatus, HardwareEncoderInfo, InstallProgress, SoundFontInfo} from '../../../services/dependency.service';
@@ -88,6 +88,9 @@ interface SettingsSignals {
   subtitleShadowSpread: WritableSignal<number>;
   subtitleShadowBlur: WritableSignal<number>;
   subtitleShadowColor: WritableSignal<string>;
+  downloadFolder: WritableSignal<string>;
+  downloadFormat: WritableSignal<DownloadFormat>;
+  downloadQuality: WritableSignal<DownloadQuality>;
 }
 
 /** Every SettingsService method the view writes through. */
@@ -102,7 +105,7 @@ const SETTINGS_METHODS: readonly [
   'setColorScheme', 'setAccentColor',
   'setSubtitleFontSize', 'setSubtitleFontColor', 'setSubtitleBackgroundColor', 'setSubtitleBackgroundOpacity',
   'setSubtitleFontFamily', 'setSubtitleTextShadow', 'setSubtitleShadowSpread', 'setSubtitleShadowBlur',
-  'setSubtitleShadowColor',
+  'setSubtitleShadowColor', 'setDownloadFolder', 'setDownloadFormat', 'setDownloadQuality',
 ] = [
   'setMaxFrameRate', 'setFftSize', 'setRenderResolution', 'setVisualizationCrossfadeDuration',
   'setVisualizationCrossfadeStyle', 'setServerPort', 'setControlsAutoHideDelay', 'setMiniplayerOnFocusLoss',
@@ -114,7 +117,7 @@ const SETTINGS_METHODS: readonly [
   'setColorScheme', 'setAccentColor',
   'setSubtitleFontSize', 'setSubtitleFontColor', 'setSubtitleBackgroundColor', 'setSubtitleBackgroundOpacity',
   'setSubtitleFontFamily', 'setSubtitleTextShadow', 'setSubtitleShadowSpread', 'setSubtitleShadowBlur',
-  'setSubtitleShadowColor',
+  'setSubtitleShadowColor', 'setDownloadFolder', 'setDownloadFormat', 'setDownloadQuality',
 ];
 
 /** Name of a SettingsService method the view writes through. */
@@ -144,6 +147,7 @@ interface FakeDeps {
 /** The fake ElectronService. */
 interface FakeElectron {
   platformInfo: WritableSignal<PlatformInfo>;
+  openFolderDialog: Spy;
 }
 
 /** The preload API surface the view uses. */
@@ -201,6 +205,9 @@ function createFakeSettings(): FakeSettings {
     subtitleShadowSpread: signal<number>(2),
     subtitleShadowBlur: signal<number>(2),
     subtitleShadowColor: signal<string>('#000000'),
+    downloadFolder: signal<string>(''),
+    downloadFormat: signal<DownloadFormat>('video'),
+    downloadQuality: signal<DownloadQuality>('best'),
   };
 
   const methods: Partial<Record<SettingsMethod, Spy>> = {};
@@ -376,6 +383,8 @@ const SELECT_CASES: readonly WriteCase[] = [
   {category: 'Appearance', id: 'color-scheme', value: 'light', method: 'setColorScheme', args: ['light']},
   {category: 'Appearance', id: 'macos-visual-effect-state', value: 'active', method: 'setMacOSVisualEffectState', args: ['active']},
   {category: 'Appearance', id: 'player-theme', value: 'pebble', method: 'setTheme', args: ['pebble']},
+  {category: 'Downloads', id: 'download-format', value: 'audio', method: 'setDownloadFormat', args: ['audio']},
+  {category: 'Downloads', id: 'download-quality', value: '720p', method: 'setDownloadQuality', args: ['720p']},
 ];
 
 const INPUT_CASES: readonly WriteCase[] = [
@@ -489,6 +498,9 @@ const REFLECT_CASES: readonly ReflectCase[] = [
   {name: 'the theme as the selected option', category: 'Appearance', arrange: (s: FakeSettings): void => s.theme.set('pebble'), read: valueOf('player-theme'), expected: 'pebble'},
   {name: 'the colour scheme as the selected option', category: 'Appearance', arrange: (s: FakeSettings): void => s.colorScheme.set('dark'), read: valueOf('color-scheme'), expected: 'dark'},
   {name: 'the visual effect state as the selected option', category: 'Appearance', arrange: (s: FakeSettings): void => s.macOSVisualEffectState.set('inactive'), read: valueOf('macos-visual-effect-state'), expected: 'inactive'},
+  // Downloads
+  {name: 'the download format as the selected option', category: 'Downloads', arrange: (s: FakeSettings): void => s.downloadFormat.set('audio'), read: valueOf('download-format'), expected: 'audio'},
+  {name: 'the download quality as the selected option', category: 'Downloads', arrange: (s: FakeSettings): void => s.downloadQuality.set('1080p'), read: valueOf('download-quality'), expected: '1080p'},
 ];
 
 // ============================================================================
@@ -614,7 +626,10 @@ describe('ConfigurationView', (): void => {
   beforeEach(async (): Promise<void> => {
     settings = createFakeSettings();
     deps = createFakeDeps();
-    electron = {platformInfo: signal<PlatformInfo>({platform: 'darwin', supportsGlass: true, systemTheme: 'dark'})};
+    electron = {
+      platformInfo: signal<PlatformInfo>({platform: 'darwin', supportsGlass: true, systemTheme: 'dark'}),
+      openFolderDialog: vi.fn().mockResolvedValue(null),
+    };
 
     await TestBed.configureTestingModule({
       imports: [ConfigurationView],
@@ -640,10 +655,62 @@ describe('ConfigurationView', (): void => {
   // Navigation
   // ==========================================================================
 
+  describe('downloads', (): void => {
+    beforeEach(async (): Promise<void> => {
+      await open('Downloads');
+    });
+
+    it('names the system Downloads folder when no folder is chosen', (): void => {
+      expect(get('#download-folder').closest('.setting-row')?.textContent).toContain('Your Downloads folder');
+      expect(texts('.setting-control .dependency-button')).toEqual(['Choose…']);
+    });
+
+    it('shows a chosen folder, with a way back to the default', async (): Promise<void> => {
+      settings.downloadFolder.set('/Volumes/Media');
+      await fixture.whenStable();
+
+      expect(get('#download-folder').closest('.setting-row')?.textContent).toContain('/Volumes/Media');
+      expect(texts('.setting-control .dependency-button')).toEqual(['Reset', 'Choose…']);
+    });
+
+    it('stores the folder picked in the folder dialog, starting from the current one', async (): Promise<void> => {
+      settings.downloadFolder.set('/Volumes/Media');
+      electron.openFolderDialog.mockResolvedValue('/Users/me/Videos');
+      await fixture.whenStable();
+
+      await click('#download-folder');
+
+      expect(electron.openFolderDialog).toHaveBeenCalledWith('Choose Download Folder', '/Volumes/Media');
+      expect(settings.setDownloadFolder).toHaveBeenCalledWith('/Users/me/Videos');
+    });
+
+    it('leaves the folder alone when the folder dialog is cancelled', async (): Promise<void> => {
+      await click('#download-folder');
+
+      expect(settings.setDownloadFolder).not.toHaveBeenCalled();
+    });
+
+    it('goes back to the system Downloads folder on Reset', async (): Promise<void> => {
+      settings.downloadFolder.set('/Volumes/Media');
+      await fixture.whenStable();
+
+      await click('.setting-control .dependency-button');
+
+      expect(settings.setDownloadFolder).toHaveBeenCalledWith('');
+    });
+
+    it('disables the quality for audio downloads', async (): Promise<void> => {
+      settings.downloadFormat.set('audio');
+      await fixture.whenStable();
+
+      expect(get<HTMLSelectElement>('#download-quality').disabled).toBe(true);
+    });
+  });
+
   describe('category navigation', (): void => {
     it('lists every category in the sidebar', (): void => {
       expect(texts('.category-item > span')).toEqual([
-        'Application', 'Appearance', 'Dependencies', 'Playback', 'Audio Playback', 'Audio Visualizations', 'Video Playback', 'Video Subtitles',
+        'Application', 'Appearance', 'Dependencies', 'Downloads', 'Playback', 'Audio Playback', 'Audio Visualizations', 'Video Playback', 'Video Subtitles',
       ]);
     });
 

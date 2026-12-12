@@ -16,7 +16,7 @@ import {Component, signal, computed, inject, input, effect, untracked, ChangeDet
 import type {InputSignal, EffectRef, WritableSignal} from '@angular/core';
 import {FormsModule} from '@angular/forms';
 import {SoundFontList} from '../../shared/soundfont-list/soundfont-list';
-import {SettingsService, VIDEO_ASPECT_OPTIONS, AUDIO_LANGUAGE_OPTIONS, SUBTITLE_LANGUAGE_OPTIONS, SEEK_MODE_OPTIONS, FftSize, RenderResolution, CrossfadeDuration, CrossfadeStyle, VideoQuality, AudioBitrate, VideoAspectMode, PreferredAudioLanguage, PreferredSubtitleLanguage, SeekMode, MacOSVisualEffectState, ColorScheme, SubtitleFontFamily, HardwareAcceleration, ACCENT_OPTIONS, type PlayerTheme, type AccentColor} from '../../../services/settings.service';
+import {SettingsService, DOWNLOAD_FORMAT_OPTIONS, DOWNLOAD_QUALITY_OPTIONS, type DownloadFormat, type DownloadQuality, VIDEO_ASPECT_OPTIONS, AUDIO_LANGUAGE_OPTIONS, SUBTITLE_LANGUAGE_OPTIONS, SEEK_MODE_OPTIONS, FftSize, RenderResolution, CrossfadeDuration, CrossfadeStyle, VideoQuality, AudioBitrate, VideoAspectMode, PreferredAudioLanguage, PreferredSubtitleLanguage, SeekMode, MacOSVisualEffectState, ColorScheme, SubtitleFontFamily, HardwareAcceleration, ACCENT_OPTIONS, type PlayerTheme, type AccentColor} from '../../../services/settings.service';
 import {ElectronService} from '../../../services/electron.service';
 import {DependencyService} from '../../../services/dependency.service';
 import {EQ_FREQUENCIES, EQ_PRESETS, EQ_GAIN_MIN, EQ_GAIN_MAX, type EqualizerPreset} from '../../../services/equalizer';
@@ -162,6 +162,12 @@ const SETTINGS_CATEGORIES: readonly SettingsCategory[] = [
     name: 'Dependencies',
     icon: 'fa-solid fa-puzzle-piece',
     description: 'Manage required external dependencies for media playback.',
+  },
+  {
+    id: 'downloads',
+    name: 'Downloads',
+    icon: 'fa-solid fa-download',
+    description: 'Choose where File > Download saves files, and in which format and quality.',
   },
   {
     id: 'playback',
@@ -470,6 +476,27 @@ export class ConfigurationView {
     {value: 'blur', label: 'Blur'},
     {value: 'random', label: 'Random'},
   ];
+
+  /** Download format options for the dropdown */
+  public readonly downloadFormatOptions: readonly {value: DownloadFormat; label: string}[] = DOWNLOAD_FORMAT_OPTIONS;
+
+  /** Download quality options for the dropdown */
+  public readonly downloadQualityOptions: readonly {value: DownloadQuality; label: string}[] = DOWNLOAD_QUALITY_OPTIONS;
+
+  /** Folder downloads are saved in; '' for the system Downloads folder */
+  public readonly currentDownloadFolder: ReturnType<typeof computed<string>> = computed(
+    (): string => this.settingsService.downloadFolder()
+  );
+
+  /** What downloads are saved as */
+  public readonly currentDownloadFormat: ReturnType<typeof computed<DownloadFormat>> = computed(
+    (): DownloadFormat => this.settingsService.downloadFormat()
+  );
+
+  /** Highest video resolution downloaded */
+  public readonly currentDownloadQuality: ReturnType<typeof computed<DownloadQuality>> = computed(
+    (): DownloadQuality => this.settingsService.downloadQuality()
+  );
 
   /** Available video quality options for the dropdown */
   public readonly videoQualityOptions: readonly {value: VideoQuality; label: string}[] = [
@@ -1008,6 +1035,38 @@ export class ConfigurationView {
    */
   public videoAdjustmentValue(key: VideoAdjustmentControl['key']): number {
     return this.currentVideoAdjustments()[key];
+  }
+
+  /**
+   * Asks for the folder downloads are saved in, and stores it unless the
+   * picker was cancelled.
+   */
+  public async onChooseDownloadFolder(): Promise<void> {
+    const folder: string | null = await this.electronService.openFolderDialog('Choose Download Folder', this.currentDownloadFolder());
+    if (folder) await this.settingsService.setDownloadFolder(folder);
+  }
+
+  /** Goes back to saving downloads in the system Downloads folder. */
+  public async onResetDownloadFolder(): Promise<void> {
+    await this.settingsService.setDownloadFolder('');
+  }
+
+  /**
+   * Handles download format selection change.
+   *
+   * @param event - The change event from the select element
+   */
+  public async onDownloadFormatChange(event: Event): Promise<void> {
+    await this.settingsService.setDownloadFormat(getSelectValue(event) as DownloadFormat);
+  }
+
+  /**
+   * Handles download quality selection change.
+   *
+   * @param event - The change event from the select element
+   */
+  public async onDownloadQualityChange(event: Event): Promise<void> {
+    await this.settingsService.setDownloadQuality(getSelectValue(event) as DownloadQuality);
   }
 
   /**

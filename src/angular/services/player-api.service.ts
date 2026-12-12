@@ -10,7 +10,7 @@
  */
 
 import {Injectable, inject} from '@angular/core';
-import type {MediaInfo, PlaylistItem, PlaylistState, UrlMediaInfo, UrlMediaFormat} from '../types/electron';
+import type {MediaInfo, PlaylistItem, PlaylistState, UrlMediaInfo, UrlMediaFormat, DownloadJob} from '../types/electron';
 import {MediaServerClient} from './media-server-client.service';
 
 /**
@@ -320,5 +320,43 @@ export class PlayerApi {
    */
   public async cancelDownload(jobId: string): Promise<{cancelled: boolean}> {
     return this.server.post<{cancelled: boolean}>(`/media/url/cancel/${encodeURIComponent(jobId)}`);
+  }
+
+  /**
+   * Queues a download from the Downloads window, using the download settings.
+   *
+   * @param url - The page URL to download
+   * @returns The created job id
+   */
+  public async queueDownload(url: string): Promise<{jobId: string}> {
+    return this.server.postExpectingMessage<{jobId: string}>('/media/url/queue', {url});
+  }
+
+  /**
+   * Lists the Downloads window's jobs, oldest first.
+   *
+   * @returns The jobs
+   */
+  public async listDownloads(): Promise<DownloadJob[]> {
+    return this.server.get<DownloadJob[]>('/media/url/jobs');
+  }
+
+  /**
+   * Removes a finished, failed or cancelled job from the Downloads window's
+   * list. The file stays on disk.
+   *
+   * @param jobId - The download job id to remove
+   */
+  public async removeDownload(jobId: string): Promise<{removed: boolean}> {
+    return this.server.delete<{removed: boolean}>(`/media/url/remove/${encodeURIComponent(jobId)}`);
+  }
+
+  /**
+   * Shows a finished download in the system file manager.
+   *
+   * @param jobId - The download job id whose file to show
+   */
+  public async revealDownload(jobId: string): Promise<{revealed: boolean}> {
+    return this.server.post<{revealed: boolean}>(`/media/url/reveal/${encodeURIComponent(jobId)}`);
   }
 }

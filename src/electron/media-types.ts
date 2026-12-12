@@ -162,8 +162,16 @@ export type UrlMediaFormat = 'video' | 'audio';
 
 /**
  * Lifecycle status of a URL download job.
+ * - 'resolving' looks up the title before the download starts (Downloads window only)
  */
-export type DownloadJobStatus = 'downloading' | 'done' | 'error' | 'cancelled';
+export type DownloadJobStatus = 'resolving' | 'downloading' | 'done' | 'error' | 'cancelled';
+
+/**
+ * Where a download job was started from.
+ * - 'open-url' downloads one file and plays it (the Open URL window)
+ * - 'downloads' only saves the file (the Downloads window)
+ */
+export type DownloadJobOrigin = 'open-url' | 'downloads';
 
 /**
  * Tracks the state of a single in-flight or completed URL download.
@@ -178,6 +186,8 @@ export interface DownloadJob {
   readonly url: string;
   /** Requested output format */
   readonly format: UrlMediaFormat;
+  /** Where the job was started from; only 'open-url' jobs are played when done */
+  readonly origin: DownloadJobOrigin;
   /** Current job status */
   status: DownloadJobStatus;
   /** Download progress as a fraction 0..1 (null until known) */
@@ -253,7 +263,8 @@ export type SSEEventType =
   | 'dependencies:state'    // Dependency state changed
   | 'dependencies:progress' // Dependency install/uninstall progress
   | 'download:progress'     // URL download progress update
-  | 'download:complete'     // URL download finished and added to playlist
+  | 'download:complete'     // URL download finished (Open URL downloads are then played)
+  | 'download:removed'      // URL download removed from the Downloads window's list
   | 'download:error'        // URL download failed
   | 'soundfont:changed'     // Active soundfont changed (MIDI cache invalidation)
   | 'heartbeat';            // Keep-alive ping

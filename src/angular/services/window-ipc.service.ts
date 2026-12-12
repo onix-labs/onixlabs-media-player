@@ -312,6 +312,18 @@ export class WindowIpc implements OnDestroy {
   }
 
   /**
+   * Opens a native folder picker.
+   *
+   * @param title - The dialog's title
+   * @param defaultPath - The folder it starts in, or '' for the system Downloads folder
+   * @returns Promise resolving to the chosen folder, or null if cancelled
+   */
+  public async openFolderDialog(title: string, defaultPath: string): Promise<string | null> {
+    if (!this.isElectron || !this.api) return null;
+    return this.api.openFolderDialog({title, defaultPath});
+  }
+
+  /**
    * Gets the absolute file system path for a File object.
    *
    * Used for drag-and-drop where browser provides File objects but

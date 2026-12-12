@@ -107,6 +107,20 @@ export type VideoAspectMode = 'default' | '4:3' | '16:9' | 'fit';
 export type SeekMode = 'drop' | 'drag';
 
 /**
+ * What the Downloads window saves.
+ * - video: an MP4 video
+ * - audio: an MP3 of the audio only
+ */
+export type DownloadFormat = 'video' | 'audio';
+
+/**
+ * Highest video resolution the Downloads window fetches. 'best' takes the
+ * highest the source offers; the others cap the height, falling back to the
+ * best below it.
+ */
+export type DownloadQuality = 'best' | '2160p' | '1440p' | '1080p' | '720p' | '480p' | '360p';
+
+/**
  * Subtitle font family options.
  */
 export type SubtitleFontFamily = 'sans-serif' | 'serif' | 'monospace' | 'Arial';
@@ -300,6 +314,19 @@ export interface TranscodingSettings {
 }
 
 /**
+ * Settings the Downloads window downloads with, so a pasted link needs no
+ * further questions.
+ */
+export interface DownloadSettings {
+  /** Absolute path of the folder downloads are saved in; '' for the system Downloads folder */
+  readonly folder: string;
+  /** Video (MP4) or audio (MP3), default 'video' */
+  readonly format: DownloadFormat;
+  /** Highest video resolution, default 'best' */
+  readonly quality: DownloadQuality;
+}
+
+/**
  * Appearance settings (cross-platform).
  * The theme skins the player window; the colour scheme and accent colour apply
  * to every theme.
@@ -436,6 +463,8 @@ export interface AppSettings {
   readonly playback: PlaybackSettings;
   /** Transcoding settings */
   readonly transcoding: TranscodingSettings;
+  /** Downloads window settings */
+  readonly downloads: DownloadSettings;
   /** Appearance settings (platform-specific) */
   readonly appearance: AppearanceSettings;
   /** Subtitle appearance settings */
@@ -495,6 +524,15 @@ export interface TranscodingSettingsUpdate {
   readonly videoQuality?: VideoQuality;
   readonly audioBitrate?: AudioBitrate;
   readonly hardwareAcceleration?: HardwareAcceleration;
+}
+
+/**
+ * Partial download settings for updates.
+ */
+export interface DownloadSettingsUpdate {
+  readonly folder?: string;
+  readonly format?: DownloadFormat;
+  readonly quality?: DownloadQuality;
 }
 
 /**
@@ -605,6 +643,12 @@ const VALID_VIDEO_ASPECT_MODES: readonly VideoAspectMode[] = ['default', '4:3', 
 /** Valid seek mode values */
 const VALID_SEEK_MODES: readonly SeekMode[] = ['drop', 'drag'];
 
+/** Valid download format values */
+const VALID_DOWNLOAD_FORMATS: readonly DownloadFormat[] = ['video', 'audio'];
+
+/** Valid download quality values, in display order */
+const VALID_DOWNLOAD_QUALITIES: readonly DownloadQuality[] = ['best', '2160p', '1440p', '1080p', '720p', '480p', '360p'];
+
 /** Valid macOS visual effect state values */
 const VALID_MACOS_VISUAL_EFFECT_STATE: readonly MacOSVisualEffectState[] = ['followWindow', 'active', 'inactive'];
 
@@ -661,6 +705,11 @@ const DEFAULT_SETTINGS: AppSettings = {
     videoQuality: 'medium',  // medium = CRF 23
     audioBitrate: 192,  // 192 kbps
     hardwareAcceleration: 'auto',  // auto-detect best encoder
+  },
+  downloads: {
+    folder: '',  // '' = the system Downloads folder, looked up when a download starts
+    format: 'video',  // MP4 video
+    quality: 'best',  // highest resolution the source offers
   },
   appearance: {
     // Vibrancy on macOS is cheap; Windows acrylic makes DWM re-blur behind the
@@ -1157,6 +1206,42 @@ export class SettingsManager {
         videoQuality: update.videoQuality ?? this.settings.transcoding.videoQuality,
         audioBitrate: update.audioBitrate ?? this.settings.transcoding.audioBitrate,
         hardwareAcceleration: update.hardwareAcceleration ?? this.settings.transcoding.hardwareAcceleration,
+      },
+    };
+
+    this.save();
+    return this.settings;
+  }
+
+  /**
+   * Updates the Downloads window's settings with partial values.
+   *
+   * Only provided fields are updated; others retain their current values.
+   * The whole update is ignored if any field is invalid.
+   *
+   * @param update - Partial download settings to apply
+   * @returns The updated complete settings object
+   */
+  public updateDownloadSettings(update: DownloadSettingsUpdate): AppSettings {
+    if (update.folder !== undefined && !this.isValidDownloadFolder(update.folder)) {
+      console.warn(`[SettingsManager] Invalid download folder: ${String(update.folder)}, ignoring`);
+      return this.settings;
+    }
+    if (update.format !== undefined && !this.isValidDownloadFormat(update.format)) {
+      console.warn(`[SettingsManager] Invalid download format: ${String(update.format)}, ignoring`);
+      return this.settings;
+    }
+    if (update.quality !== undefined && !this.isValidDownloadQuality(update.quality)) {
+      console.warn(`[SettingsManager] Invalid download quality: ${String(update.quality)}, ignoring`);
+      return this.settings;
+    }
+
+    this.settings = {
+      ...this.settings,
+      downloads: {
+        folder: update.folder ?? this.settings.downloads.folder,
+        format: update.format ?? this.settings.downloads.format,
+        quality: update.quality ?? this.settings.downloads.quality,
       },
     };
 
@@ -1782,6 +1867,11 @@ export class SettingsManager {
       obj['transcoding']
     );
 
+    // Extract and validate download settings
+    const downloadSettings: DownloadSettings = this.validateDownloadSettings(
+      obj['downloads']
+    );
+
     // Extract and validate appearance settings
     const appearanceSettings: AppearanceSettings = this.validateAppearanceSettings(
       obj['appearance']
@@ -1818,6 +1908,7 @@ export class SettingsManager {
       application: appSettings,
       playback: playbackSettings,
       transcoding: transcodingSettings,
+      downloads: downloadSettings,
       appearance: appearanceSettings,
       subtitles: subtitleSettings,
       equalizer: equalizerSettings,
@@ -2000,6 +2091,29 @@ export class SettingsManager {
       hardwareAcceleration: this.isValidHardwareAcceleration(hardwareAcceleration)
         ? hardwareAcceleration
         : DEFAULT_SETTINGS.transcoding.hardwareAcceleration,
+    };
+  }
+
+  /**
+   * Validates download settings object.
+   *
+   * @param downloads - The download settings to validate (unknown type)
+   * @returns Valid download settings with defaults for invalid values
+   */
+  private validateDownloadSettings(downloads: unknown): DownloadSettings {
+    if (!downloads || typeof downloads !== 'object') {
+      return DEFAULT_SETTINGS.downloads;
+    }
+
+    const downloadsObj: Record<string, unknown> = downloads as Record<string, unknown>;
+    const folder: unknown = downloadsObj['folder'];
+    const format: unknown = downloadsObj['format'];
+    const quality: unknown = downloadsObj['quality'];
+
+    return {
+      folder: this.isValidDownloadFolder(folder) ? folder : DEFAULT_SETTINGS.downloads.folder,
+      format: this.isValidDownloadFormat(format) ? format : DEFAULT_SETTINGS.downloads.format,
+      quality: this.isValidDownloadQuality(quality) ? quality : DEFAULT_SETTINGS.downloads.quality,
     };
   }
 
@@ -2538,6 +2652,24 @@ export class SettingsManager {
    */
   private isValidSeekMode(value: unknown): value is SeekMode {
     return typeof value === 'string' && VALID_SEEK_MODES.includes(value as SeekMode);
+  }
+
+  /**
+   * Type guard for a download folder: '' (the system Downloads folder) or an
+   * absolute path. A relative path would depend on the working directory.
+   */
+  private isValidDownloadFolder(value: unknown): value is string {
+    return typeof value === 'string' && (value === '' || path.isAbsolute(value));
+  }
+
+  /** Type guard for download format values. */
+  private isValidDownloadFormat(value: unknown): value is DownloadFormat {
+    return typeof value === 'string' && VALID_DOWNLOAD_FORMATS.includes(value as DownloadFormat);
+  }
+
+  /** Type guard for download quality values. */
+  private isValidDownloadQuality(value: unknown): value is DownloadQuality {
+    return typeof value === 'string' && VALID_DOWNLOAD_QUALITIES.includes(value as DownloadQuality);
   }
 
   /**

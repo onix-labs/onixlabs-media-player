@@ -1,0 +1,86 @@
+<div class="downloads" [class.dragging]="dragging()">
+  <header class="downloads-header">
+    <h2 class="downloads-title">Downloads</h2>
+  </header>
+
+  @if (!ytdlpInstalled()) {
+    <!-- yt-dlp missing: nothing can be downloaded until it is -->
+    <div class="downloads-body downloads-gate">
+      <p class="downloads-notice">
+        Downloading media from links needs <strong>yt-dlp</strong>, a free download from its official releases.
+      </p>
+      @if (ytdlpDownloadMessage(); as message) {
+        <p class="downloads-notice">{{ message }}</p>
+      }
+      <button type="button" class="downloads-btn downloads-btn-primary" [disabled]="ytdlpDownloading()" (click)="downloadYtDlp()">
+        Download yt-dlp
+      </button>
+    </div>
+  } @else {
+    <div class="downloads-body">
+      @if (error(); as message) {
+        <p class="downloads-error">{{ message }}</p>
+      }
+
+      @if (rows().length === 0) {
+        <div class="downloads-empty">
+          <i class="fa-solid fa-download downloads-empty-icon"></i>
+          <p class="downloads-empty-title">Paste a link with {{ pasteShortcut() }}, or drop one here</p>
+          <p class="downloads-empty-hint">It starts downloading straight away.</p>
+        </div>
+      } @else {
+        <ul class="downloads-list">
+          @for (job of rows(); track job.id) {
+            <li class="download-row">
+              <div class="download-info">
+                <p class="download-title" [title]="job.url">{{ heading(job) }}</p>
+                @switch (job.status) {
+                  @case ('resolving') {
+                    <p class="download-status">Looking up the link…</p>
+                  }
+                  @case ('downloading') {
+                    <div class="download-progress">
+                      <div class="download-progress-bar">
+                        <div class="download-progress-fill" [style.width.%]="percent(job)"></div>
+                      </div>
+                      <span class="download-progress-label">{{ job.progress === null ? 'Starting…' : percent(job) + '%' }}</span>
+                    </div>
+                  }
+                  @case ('done') {
+                    <p class="download-status" [title]="job.filePath ?? ''">Saved as {{ fileName(job) }}</p>
+                  }
+                  @case ('error') {
+                    <p class="download-status download-status-error">{{ job.errorMessage || 'The download failed.' }}</p>
+                  }
+                  @case ('cancelled') {
+                    <p class="download-status">Cancelled</p>
+                  }
+                }
+              </div>
+              <div class="download-actions">
+                @if (isActive(job)) {
+                  <button type="button" class="downloads-btn" (click)="cancel(job)">Cancel</button>
+                } @else {
+                  @if (job.status === 'done') {
+                    <button type="button" class="downloads-btn" (click)="reveal(job)">Show in Folder</button>
+                  }
+                  <button type="button" class="downloads-icon-btn" (click)="remove(job)" title="Remove from list" aria-label="Remove from list">
+                    <i class="fa-solid fa-xmark"></i>
+                  </button>
+                }
+              </div>
+            </li>
+          }
+        </ul>
+      }
+    </div>
+
+    <footer class="downloads-footer">
+      <p class="downloads-summary" [title]="settingsSummary()">{{ settingsSummary() }}</p>
+      <button type="button" class="downloads-btn downloads-btn-ghost" (click)="openSettings()">Change…</button>
+      @if (hasFinished()) {
+        <button type="button" class="downloads-btn" (click)="clearFinished()">Clear Finished</button>
+      }
+    </footer>
+  }
+</div>

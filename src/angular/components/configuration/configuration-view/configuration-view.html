@@ -121,6 +121,61 @@
               }
             }
 
+            @case ('downloads') {
+              <div class="setting-group">
+                <div class="setting-row">
+                  <div class="setting-label">
+                    <label for="download-folder">Download Folder</label>
+                    <p class="setting-description">
+                      {{ currentDownloadFolder() || 'Your Downloads folder' }}
+                    </p>
+                  </div>
+                  <div class="setting-control">
+                    @if (currentDownloadFolder()) {
+                      <button class="dependency-button" (click)="onResetDownloadFolder()" (mouseup)="$any($event.currentTarget).blur()" title="Save downloads in your Downloads folder">
+                        Reset
+                      </button>
+                    }
+                    <button id="download-folder" class="dependency-button" (click)="onChooseDownloadFolder()" (mouseup)="$any($event.currentTarget).blur()">
+                      Choose…
+                    </button>
+                  </div>
+                </div>
+
+                <div class="setting-row">
+                  <div class="setting-label">
+                    <label for="download-format">Format</label>
+                    <p class="setting-description">
+                      Save the video, or only its audio.
+                    </p>
+                  </div>
+                  <div class="setting-control">
+                    <select id="download-format" (change)="onDownloadFormatChange($event)">
+                      @for (option of downloadFormatOptions; track option.value) {
+                        <option [value]="option.value" [selected]="option.value === currentDownloadFormat()">{{ option.label }}</option>
+                      }
+                    </select>
+                  </div>
+                </div>
+
+                <div class="setting-row">
+                  <div class="setting-label">
+                    <label for="download-quality">Quality</label>
+                    <p class="setting-description">
+                      The highest video resolution to download. If a video isn't available that high, the best below it is used. Audio downloads always take the best audio.
+                    </p>
+                  </div>
+                  <div class="setting-control">
+                    <select id="download-quality" (change)="onDownloadQualityChange($event)" [disabled]="currentDownloadFormat() === 'audio'">
+                      @for (option of downloadQualityOptions; track option.value) {
+                        <option [value]="option.value" [selected]="option.value === currentDownloadQuality()">{{ option.label }}</option>
+                      }
+                    </select>
+                  </div>
+                </div>
+              </div>
+            }
+
             @case ('visualisations') {
               <!-- Visualization settings -->
               <div class="setting-group">
