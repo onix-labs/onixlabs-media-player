@@ -17,6 +17,7 @@
  */
 
 import {
+  FeedbackLayer,
   FeedbackSpec,
   FeedbackVisualization,
   feedbackVisualization,
@@ -632,6 +633,225 @@ describe('feedback engine', (): void => {
 
       expect(gl.uniformWrites('uSurface', PASS_MARKERS['present'])).toEqual([[0]]);
       expect(gl.uniformWrites('uPalette')).toEqual([[1]]);
+    });
+  });
+
+  // ==========================================================================
+  // Timed steps, finer surfaces and drawn figures
+  // ==========================================================================
+
+  describe('optional preset settings', (): void => {
+    /** Step length used here, in milliseconds. */
+    const STEP_MS: number = 20;
+
+    /** Warp passes drawn so far. */
+    function warps(): number {
+      return passesDrawn().filter((pass: string): boolean => pass === 'warp').length;
+    }
+
+    it('fades by nothing beyond the decay unless the preset asks', (): void => {
+      steps(createSized(), 1);
+
+      expect(floats('uFade', 'warp')).toEqual([0]);
+    });
+
+    it('hands the warp the decay and fade the preset gives', (): void => {
+      steps(createSized(presetWith({decay: 0.5, fade: 0.01})), 1);
+
+      expect(floats('uDecay', 'warp')).toEqual([0.5]);
+      expect(floats('uFade', 'warp')).toEqual([0.01]);
+    });
+
+    it('sizes the surface to the height the preset gives', (): void => {
+      steps(createSized(presetWith({surfaceHeight: 720})), 1);
+
+      expect(gl.uniformWrites('uSize', PASS_MARKERS['warp'])).toEqual([[960, 720]]);
+    });
+
+    it('steps once per interval however fast the display runs', (): void => {
+      const viz: Visualization = createSized(presetWith({stepIntervalMs: STEP_MS}));
+      frames(viz, 1);
+      gl.forget();
+
+      frames(viz, 40, STEP_MS / 4);
+
+      expect(warps()).toBe(10);
+    });
+
+    it('steps every frame when the display runs a little unevenly at the step rate', (): void => {
+      const viz: Visualization = createSized(presetWith({stepIntervalMs: STEP_MS}));
+      frames(viz, 1);
+      gl.forget();
+
+      for (let pair: number = 0; pair < 5; pair++) {
+        frames(viz, 1, STEP_MS - 3);
+        frames(viz, 1, STEP_MS + 3);
+        expect(warps()).toBe((pair + 1) * 2);
+      }
+    });
+
+    it('takes several steps in a frame to keep up with a slow display', (): void => {
+      const viz: Visualization = createSized(presetWith({stepIntervalMs: STEP_MS}));
+      frames(viz, 1);
+      gl.forget();
+
+      frames(viz, 1, STEP_MS * 3);
+
+      expect(warps()).toBe(3);
+    });
+
+    it('drops the backlog after a long stall', (): void => {
+      const viz: Visualization = createSized(presetWith({stepIntervalMs: STEP_MS}));
+      frames(viz, 1);
+      gl.forget();
+
+      frames(viz, 1, STEP_MS * 500);
+      expect(warps()).toBe(4);
+
+      frames(viz, 1, STEP_MS);
+      expect(warps()).toBe(5);
+    });
+
+    it.each(['DotPlane', 'Scribble', 'Galaxy', 'Lightning', 'PulseRing', 'Bolt', 'WaveLine', 'Glow', 'WaveRing'])('draws the %s figure as triangles on the surface', (kind: string): void => {
+      analyser.spectrum = flat(255);
+      steps(createSized(presetWith({pre: [], post: [{kind, args: []}]})), 1);
+
+      const [figure]: RecordedGlCall[] = gl.callsTo('drawArrays')
+        .filter((call: RecordedGlCall): boolean => passOf(call) === 'generator');
+      expect(figure.args[0]).toBe(constants().TRIANGLES);
+      expect(Number(figure.args[2])).toBeGreaterThan(0);
+      expect(figure.framebuffer).not.toBeNull();
+    });
+
+    it('brightens a figure toward full, then puts the blending back', (): void => {
+      analyser.spectrum = flat(255);
+      steps(createSized(presetWith({pre: [], post: [parseGeneratorStage('Galaxy 7')]})), 1);
+
+      const blends: unknown[][] = gl.callsTo('blendFunc').map((call: RecordedGlCall): unknown[] => [...call.args]);
+      expect(blends.slice(-2)).toEqual([
+        [constants().ONE_MINUS_DST_COLOR, constants().ONE],
+        [constants().ONE, constants().ONE],
+      ]);
+    });
+
+    it('never touches the palette unless the preset follows the beat', (): void => {
+      frames(createSized(), 1, 1000);
+
+      expect(gl.callsTo('texSubImage2D')).toEqual([]);
+    });
+
+    it('puts the drifting palette on the graphics card every frame', (): void => {
+      const palette: Uint8Array = parsePalette(rampPalette(['000000', 'FF0000']));
+      const viz: Visualization = createSized(presetWith({palette, reactorBeat: true}));
+      frames(viz, 1);
+      gl.forget();
+
+      frames(viz, 1, 20000);
+
+      const [upload]: RecordedGlCall[] = gl.callsTo('texSubImage2D')
+        .filter((call: RecordedGlCall): boolean => call.args[4] === palette.length / 3);
+      const texels: Uint8Array = upload.args[8] as Uint8Array;
+      // Sixty degrees round from red is yellow.
+      expect([...texels.slice(-4)]).toEqual([255, 255, 0, 255]);
+    });
+
+    it('turns the spin round on a heavy bass hit', (): void => {
+      analyser.spectrum = flat(255);
+      const viz: Visualization = createSized(presetWith({warpArgs: [0.02, 24], stepIntervalMs: STEP_MS, reactorBeat: true}));
+      frames(viz, 1);
+      frames(viz, 1, 10000);
+      gl.forget();
+
+      frames(viz, 1, STEP_MS);
+
+      expect(gl.uniformWrites('uParams', PASS_MARKERS['warp'])).toEqual([[-0.02, 24, 0, 0]]);
+    });
+  });
+
+  // ==========================================================================
+  // Overlay
+  // ==========================================================================
+
+  describe('overlay', (): void => {
+    /** An overlay with settings that tell its warp from the preset's own. */
+    const OVERLAY: FeedbackLayer = {
+      warp: 'RingSwell',
+      warpArgs: [0.5, 0.1],
+      pre: [],
+      post: [],
+      diffuse: 0,
+      diffuseReach: 1,
+      decay: 0.25,
+      stepIntervalMs: 16,
+    };
+
+    it('runs at its own rate, with its own settings', (): void => {
+      const viz: Visualization = createSized(presetWith({decay: 0.5, overlay: OVERLAY}));
+
+      steps(viz, 1);
+
+      expect(floats('uDecay', 'warp')).toEqual([0.25, 0.25, 0.5, 0.25]);
+    });
+
+    it('draws onto a surface of its own', (): void => {
+      analyser.spectrum = flat(255);
+      const overlay: FeedbackLayer = {...OVERLAY, post: [parseGeneratorStage('Glow')]};
+      steps(createSized(presetWith({pre: [], post: [parseGeneratorStage('Galaxy 7')], overlay})), 1);
+
+      const targets: unknown[] = gl.callsTo('drawArrays')
+        .filter((call: RecordedGlCall): boolean => passOf(call) === 'generator')
+        .map((call: RecordedGlCall): unknown => call.framebuffer);
+      expect(targets).toHaveLength(4);
+      // The overlay's three steps alternate between its two attachments.
+      expect(new Set<unknown>(targets).size).toBe(3);
+    });
+
+    it('is only looked for by the presets that have one', (): void => {
+      steps(createSized(), 1);
+      expect(floats('uFlash', 'present')).toEqual([]);
+    });
+
+    it('flashes on a hit when the roll allows, then fades', (): void => {
+      analyser.spectrum = flat(255);
+      vi.spyOn(Math, 'random').mockReturnValue(0.1);
+      const viz: Visualization = createSized(presetWith({pulses: false, reactorBeat: true, overlay: OVERLAY}));
+      frames(viz, 1);
+      gl.forget();
+
+      frames(viz, 1, 10000);
+      frames(viz, 2, 1000);
+
+      const [atHit, later, end]: number[] = floats('uFlash', 'present');
+      expect(atHit).toBe(1);
+      expect(later).toBeCloseTo(0.4, 6);
+      expect(end).toBe(0);
+    });
+
+    it('never flashes without the beat', (): void => {
+      analyser.spectrum = flat(255);
+      const viz: Visualization = createSized(presetWith({overlay: OVERLAY}));
+
+      frames(viz, 2, 10000);
+
+      expect(floats('uFlash', 'present')).toEqual([0, 0]);
+    });
+
+    it('releases both surfaces and both warps when destroyed', (): void => {
+      const viz: Visualization = createSized(presetWith({overlay: OVERLAY}));
+
+      viz.destroy();
+
+      expect(gl.callsTo('deleteFramebuffer')).toHaveLength(4);
+      // The two warps, present, generator, trace and radial.
+      expect(gl.callsTo('deleteProgram')).toHaveLength(6);
+    });
+  });
+
+  describe('figures', (): void => {
+    it('draws nothing for a figure that is empty in silence', (): void => {
+      steps(createSized(presetWith({pre: [], post: [parseGeneratorStage('Galaxy 7')]})), 1);
+
+      expect(passesDrawn()).not.toContain('generator');
     });
   });
 

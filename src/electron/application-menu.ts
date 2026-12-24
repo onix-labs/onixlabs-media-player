@@ -48,6 +48,11 @@ const VISUALIZATION_CATEGORIES: ReadonlyArray<{
       {id: 'ambience-ripple', name: 'Ripple'},
       {id: 'pulsar', name: 'Pulsar'},
       {id: 'hallucia', name: 'Hallucia'},
+      {id: 'scribble', name: 'Scribble'},
+      {id: 'galaxy', name: 'Galaxy'},
+      {id: 'lightning', name: 'Lightning'},
+      {id: 'dot-plane', name: 'Dot Plane'},
+      {id: 'strawberryaid', name: 'Strawberryaid'},
     ],
   },
   {

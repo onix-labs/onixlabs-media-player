@@ -477,6 +477,11 @@ export const VISUALIZATION_METADATA: readonly VisualizationMetadata[] = [
   {id: 'ambience-ripple', name: 'Ripple', category: 'Nostalgia'},
   {id: 'pulsar', name: 'Pulsar', category: 'Nostalgia'},
   {id: 'hallucia', name: 'Hallucia', category: 'Nostalgia'},
+  {id: 'scribble', name: 'Scribble', category: 'Nostalgia'},
+  {id: 'galaxy', name: 'Galaxy', category: 'Nostalgia'},
+  {id: 'lightning', name: 'Lightning', category: 'Nostalgia'},
+  {id: 'dot-plane', name: 'Dot Plane', category: 'Nostalgia'},
+  {id: 'strawberryaid', name: 'Strawberryaid', category: 'Nostalgia'},
   // Simple category
   {id: 'blank', name: 'Blank', category: 'Simple'},
   {id: 'logo', name: 'Logo', category: 'Simple'},
@@ -573,9 +578,14 @@ export const VISUALIZATION_OPTIONS: readonly VisualizationOption[] = [
   // Nostalgia category
   {value: 'ambience-zoom', label: 'Nostalgia : Twirl', description: 'Rotating zoom about the centre'},
   {value: 'ambience-stretch', label: 'Nostalgia : Warp', description: 'Cubic radial distortion'},
-  {value: 'ambience-ripple', label: 'Nostalgia : Ripple', description: 'Radius folded into bands, standing as concentric rings'},
+  {value: 'ambience-ripple', label: 'Nostalgia : Ripple', description: 'The sound wave running down a stack of growing rings, in colours that jump on the beat'},
   {value: 'pulsar', label: 'Nostalgia : Pulsar', description: 'Pulsing concentric rings with curved waveforms'},
   {value: 'hallucia', label: 'Nostalgia : Hallucia', description: 'Spectral differential rotation winding bands into spiral filaments'},
+  {value: 'scribble', label: 'Nostalgia : Scribble', description: 'One looping line, each loop thrown outward by its band'},
+  {value: 'galaxy', label: 'Nostalgia : Galaxy', description: 'Curved arms from the centre, each as long as its band is loud'},
+  {value: 'lightning', label: 'Nostalgia : Lightning', description: 'Jagged arms kicked aside by the spectrum'},
+  {value: 'dot-plane', label: 'Nostalgia : Dot Plane', description: 'A tilted field of dots pushed up by the spectrum'},
+  {value: 'strawberryaid', label: 'Nostalgia : Strawberryaid', description: 'A beating ring and a jagged bolt drawn out in a twisting stretch'},
   // Simple category
   {value: 'blank', label: 'Simple : Blank', description: 'Renders nothing'},
   {value: 'logo', label: 'Simple : Logo', description: 'The ONIXPlayer logo, centred'},

@@ -20,6 +20,11 @@ import {
   BlankVisualization,
   ClassicVisualization,
   HalluciaVisualization,
+  ScribbleVisualization,
+  GalaxyVisualization,
+  LightningVisualization,
+  DotPlaneVisualization,
+  StrawberryaidVisualization,
   HawkingVisualization,
   InfinityVisualization,
   LogoVisualization,
@@ -65,6 +70,11 @@ const EXPECTED_CLASSES: ReadonlyArray<readonly [string, VisualizationConstructor
   ['ambience-ripple', RippleVisualization],
   ['pulsar', PulsarVisualization],
   ['hallucia', HalluciaVisualization],
+  ['scribble', ScribbleVisualization],
+  ['galaxy', GalaxyVisualization],
+  ['lightning', LightningVisualization],
+  ['dot-plane', DotPlaneVisualization],
+  ['strawberryaid', StrawberryaidVisualization],
   ['blank', BlankVisualization],
   ['logo', LogoVisualization],
   ['album-art', AlbumArtVisualization],
@@ -223,7 +233,7 @@ describe('visualization registry', (): void => {
       }
     });
 
-    it('lists the Nostalgia group as Twirl, Warp, Ripple, Pulsar and Hallucia', (): void => {
+    it('lists the Nostalgia group in menu order', (): void => {
       const nostalgia: VisualizationGroup | undefined = VISUALIZATION_GROUPS.find(
         (group: VisualizationGroup): boolean => group.category === 'Nostalgia'
       );
@@ -234,6 +244,11 @@ describe('visualization registry', (): void => {
         'Ripple',
         'Pulsar',
         'Hallucia',
+        'Scribble',
+        'Galaxy',
+        'Lightning',
+        'Dot Plane',
+        'Strawberryaid',
       ]);
     });
   });

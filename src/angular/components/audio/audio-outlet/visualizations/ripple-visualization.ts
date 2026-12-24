@@ -1,106 +1,101 @@
 /**
- * @fileoverview Ripple - concentric standing rings in a feedback surface.
+ * @fileoverview Ripple - a sound wave running down a stack of growing rings.
  *
- * The surface is warped into itself every frame. Ripple's warp quantises the
- * radius into bands and pulls each pixel back toward the band it sits in,
- * which is what stacks the frame into rings: the rings themselves hold still
- * while everything drawn into the surface drifts out through them.
+ * Seen from above, the frame is a tower of rings, each wider than the one it
+ * rises from. The waveform circles the fourth ring, and its peaks spill down
+ * the rest, fainter and more distorted at each. A heavy beat does what it does
+ * to Reactor: the colours jump, the spin reverses, and the frame may flash.
  *
- * A circular waveform is drawn before the warp, so the audio is carried
- * outward by the fold rather than sitting on top of it, and a soft glowing
- * band about the waveform is drawn after it, the way Warp draws its own trace.
- *
- * The warp, the generators and the palette ramp all belong to the feedback
- * engine; what this file holds is the handful of numbers that make Ripple the
- * shape it is.
+ * The line across the middle is a layer of its own with a gentler movement,
+ * since the one that builds the tower breaks the line up.
  *
  * @module app/components/audio/audio-outlet/visualizations/ripple-visualization
  */
 
-import {Visualization, VisualizationConfig} from './visualization';
 import {
+  FeedbackLayer,
   FeedbackSpec,
-  GeneratorStage,
   feedbackVisualization,
   parseGeneratorStage,
   parsePalette,
   rampPalette,
 } from './feedback-engine';
+import {Visualization, VisualizationConfig} from './visualization';
 
 /**
  * Type id.
  *
- * Kept as it was when Ripple was one of a bank of thirteen, so that a saved
- * setting naming it still resolves.
+ * The one Ripple has always had, so that a saved setting naming it still resolves.
  */
 export const RIPPLE_TYPE: string = 'ambience-ripple';
 
-/** Filed with Twirl, Warp, Pulsar and Hallucia. */
-const RIPPLE_CATEGORY: string = 'Nostalgia';
-
-/** Colour stops the palette ramp is built from: deep blue up through white. */
-const RIPPLE_STOPS: readonly string[] = ['041028', '0E5A9E', '3FB8E8', 'BFF0FF', 'FFFFFF'];
-
-/** Angular rate, in radians per frame. The slowest turn in the suite. */
-const RATE_RIPPLE: number = -0.015;
-
-/** Nominal surface height, matching the engine's own internal surface. */
-const NOMINAL_HEIGHT: number = 256;
-
-/** Band width, as a fraction of the surface height. */
-const RADIAL_HEIGHT_BAND: number = 0.1;
-
-/**
- * How much the bands widen with radius.
- *
- * Zero leaves them evenly spaced, which is how the warp has them. At this
- * value the outermost band is a quarter wider than the innermost: enough that
- * each ring reads as slightly fatter than the one inside it, without the outer
- * ones swallowing the frame.
- */
-const RIPPLE_FLARE: number = 0.25;
-
-/** How much each pixel takes from its neighbours per step: the smoke. */
-const RIPPLE_DIFFUSE: number = 0.5;
-
-/**
- * How far those neighbours sit, in pixels.
- *
- * At one pixel the smoke could only creep, however much of the neighbour was
- * taken. Reaching further is what gives it depth, and it compounds: three
- * pixels a step over the few dozen steps a mark survives is a wide haze.
- */
-const RIPPLE_DIFFUSE_REACH: number = 1;
-
-/** Ripple takes a bass hit as a cue to pulse. */
-const RIPPLE_PULSES: boolean = false;
-
-/** Drawn before the warp, so the trace is folded outward with the surface. */
-const RIPPLE_PRE: readonly string[] = ['CircleWaveform 0 0 0.5 0'];
-
-/** Drawn after the warp: a soft glowing band about the waveform, not a stroke. */
-const RIPPLE_POST: readonly string[] = ['Trace 0.3 0 0 0'];
-
-/** The spec the engine runs. */
-const RIPPLE_SPEC: FeedbackSpec = {
-  name: 'Ripple',
-  category: RIPPLE_CATEGORY,
-  warp: 'RippleWarp',
-  warpArgs: [RATE_RIPPLE, NOMINAL_HEIGHT * RADIAL_HEIGHT_BAND, RIPPLE_FLARE, 0],
-  pre: RIPPLE_PRE.map((entry: string): GeneratorStage => parseGeneratorStage(entry)),
-  post: RIPPLE_POST.map((entry: string): GeneratorStage => parseGeneratorStage(entry)),
-  palette: parsePalette(rampPalette(RIPPLE_STOPS)),
-  diffuse: RIPPLE_DIFFUSE,
-  diffuseReach: RIPPLE_DIFFUSE_REACH,
-  pulses: RIPPLE_PULSES,
-};
-
 /** Display metadata for the menus and the settings list. */
 export const RIPPLE_METADATA: {readonly id: string; readonly name: string; readonly category: string} =
-  {id: RIPPLE_TYPE, name: 'Ripple', category: RIPPLE_CATEGORY};
+  {id: RIPPLE_TYPE, name: 'Ripple', category: 'Nostalgia'};
 
 /** One-line description for the settings dropdown. */
-export const RIPPLE_DESCRIPTION: string = 'Radius folded into bands, standing as concentric rings';
+export const RIPPLE_DESCRIPTION: string = 'The sound wave running down a stack of growing rings, in colours that jump on the beat';
+
+/** Radians the tower turns each step. */
+const TOWER_TURN: number = -0.005;
+
+/** Width of the innermost ring, as a fraction of the height. The waveform then rests in ring four. */
+const RING_WIDTH: number = 0.054;
+
+/** How much wider the rings get by the corners of the frame. */
+const RING_GROWTH: number = 1.2;
+
+/** Outward push at every rim, as a fraction of the ring's width, which spills peaks into the next ring. */
+const SPILL: number = 0.02;
+
+/** The line's own turn, ring width and softening. */
+const LINE_TURN: number = -0.0025;
+const LINE_RING_WIDTH: number = 0.1;
+const LINE_BLUR: number = 0.8;
+const LINE_BLUR_REACH: number = 2.2;
+
+/** Milliseconds between the tower's steps, slow enough to follow each peak down the rings. */
+const TOWER_STEP_MS: number = 50;
+
+/** Milliseconds between the line's steps, quick enough to keep up with the sound. */
+const LINE_STEP_MS: number = 1000 / 60;
+
+/** The horizontal waveform. */
+const LINE_LAYER: FeedbackLayer = {
+  warp: 'RingSwell',
+  warpArgs: [LINE_TURN, LINE_RING_WIDTH],
+  pre: [parseGeneratorStage('WaveLine 0.25')],
+  post: [],
+  diffuse: LINE_BLUR,
+  diffuseReach: LINE_BLUR_REACH,
+  decay: 0.99,
+  fade: 0.002,
+  stepIntervalMs: LINE_STEP_MS,
+};
+
+/** The spec the feedback engine runs. */
+const RIPPLE_SPEC: FeedbackSpec = {
+  name: RIPPLE_METADATA.name,
+  category: RIPPLE_METADATA.category,
+  warp: 'RingStack',
+  warpArgs: [TOWER_TURN, RING_WIDTH, RING_GROWTH, SPILL],
+  // The glow lights the tower, which shades each ring darker than the one above.
+  // The ring repeats three times, turned and not flipped, so that it looks
+  // balanced but never mirrored. Its peaks are few and rounded, so that it
+  // reads as a shape and does not crowd the rings below.
+  pre: [parseGeneratorStage('Glow 0.05 0.1 0.35'), parseGeneratorStage('WaveRing 0.14 0.4 0.045 3')],
+  post: [],
+  palette: parsePalette(rampPalette(['010A14', '03304A', '08708A', '2FB9C4', 'A5EFE6', 'FFFFFF'])),
+  diffuse: 0.4,
+  diffuseReach: 1.2,
+  pulses: false,
+  surfaceHeight: 720,
+  stepIntervalMs: TOWER_STEP_MS,
+  decay: 0.97,
+  fade: 0.001,
+  overlay: LINE_LAYER,
+  reactorBeat: true,
+};
 
 /** Ripple, built on the feedback engine. */
 export const RippleVisualization: new (config: VisualizationConfig) => Visualization =

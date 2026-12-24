@@ -41,7 +41,7 @@ describe('RippleVisualization', (): void => {
     });
 
     it('describes itself for the settings dropdown', (): void => {
-      expect(RIPPLE_DESCRIPTION).toBe('Radius folded into bands, standing as concentric rings');
+      expect(RIPPLE_DESCRIPTION).toBe('The sound wave running down a stack of growing rings, in colours that jump on the beat');
     });
   });
 

@@ -18,6 +18,7 @@
  * - spotlight: Spotlight - concentric tower wrapped in counter-spinning rings (signature category)
  * - singularity: Singularity - a split waveform bent like a lens by waves rolling out from the centre (signature category)
  * - hallucia: Hallucia - spectral differential rotation field winding bands into spirals (nostalgia category)
+ * - scribble, galaxy, lightning, dot-plane, strawberryaid: figures drawn into the feedback engine (nostalgia category)
  * - ambience-zoom, ambience-stretch, ambience-ripple: Twirl, Warp and Ripple,
  *   the three feedback warps, filed under Nostalgia. Their ids are older than
  *   the category and are kept so saved settings still resolve
@@ -48,6 +49,11 @@ export {
   AmbienceWarpVisualization,
 } from './ambience-visualization';
 export {FeedbackVisualization} from './feedback-engine';
+export {ScribbleVisualization} from './scribble-visualization';
+export {GalaxyVisualization} from './galaxy-visualization';
+export {LightningVisualization} from './lightning-visualization';
+export {DotPlaneVisualization} from './dot-plane-visualization';
+export {StrawberryaidVisualization} from './strawberryaid-visualization';
 export {RippleVisualization, RIPPLE_TYPE, RIPPLE_METADATA} from './ripple-visualization';
 
 import {Visualization, VisualizationConfig} from './visualization';
@@ -71,6 +77,11 @@ import {
   AmbienceTwirlVisualization,
   AmbienceWarpVisualization,
 } from './ambience-visualization';
+import {ScribbleVisualization} from './scribble-visualization';
+import {GalaxyVisualization} from './galaxy-visualization';
+import {LightningVisualization} from './lightning-visualization';
+import {DotPlaneVisualization} from './dot-plane-visualization';
+import {StrawberryaidVisualization} from './strawberryaid-visualization';
 import {RippleVisualization, RIPPLE_TYPE, RIPPLE_METADATA} from './ripple-visualization';
 
 /**
@@ -91,6 +102,11 @@ const VISUALIZATION_CONSTRUCTORS: Record<string, new (config: VisualizationConfi
   spotlight: SpotlightVisualization,
   singularity: SingularityVisualization,
   hallucia: HalluciaVisualization,
+  scribble: ScribbleVisualization,
+  galaxy: GalaxyVisualization,
+  lightning: LightningVisualization,
+  'dot-plane': DotPlaneVisualization,
+  strawberryaid: StrawberryaidVisualization,
   hawking: HawkingVisualization,
   'ambience-zoom': AmbienceTwirlVisualization,
   'ambience-stretch': AmbienceWarpVisualization,
@@ -117,6 +133,11 @@ export const VISUALIZATION_METADATA: Record<string, {name: string; category: str
   spotlight: {name: 'Spotlight', category: 'Signature'},
   singularity: {name: 'Singularity', category: 'Signature'},
   hallucia: {name: 'Hallucia', category: 'Nostalgia'},
+  scribble: {name: 'Scribble', category: 'Nostalgia'},
+  galaxy: {name: 'Galaxy', category: 'Nostalgia'},
+  lightning: {name: 'Lightning', category: 'Nostalgia'},
+  'dot-plane': {name: 'Dot Plane', category: 'Nostalgia'},
+  strawberryaid: {name: 'Strawberryaid', category: 'Nostalgia'},
   hawking: {name: 'Hawking', category: 'Bars & Waves'},
   'ambience-zoom': {name: 'Twirl', category: 'Nostalgia'},
   'ambience-stretch': {name: 'Warp', category: 'Nostalgia'},
@@ -156,7 +177,10 @@ export function createVisualization(type: string, config: VisualizationConfig): 
 
 /** The entries filed under Nostalgia, in the order they are listed. */
 const NOSTALGIA_TYPES: readonly string[] =
-  ['ambience-zoom', 'ambience-stretch', RIPPLE_TYPE, 'pulsar', 'hallucia'];
+  [
+    'ambience-zoom', 'ambience-stretch', RIPPLE_TYPE, 'pulsar', 'hallucia',
+    'scribble', 'galaxy', 'lightning', 'dot-plane', 'strawberryaid',
+  ];
 
 /**
  * Array of all available visualization types, sorted by category.
@@ -165,7 +189,7 @@ const NOSTALGIA_TYPES: readonly string[] =
  * Categories (in order):
  * - Bars & Waves: bars, waveform, modern, tunnel, infinity, neon, hawking, onix
  * - Signature: water (Reactor), spotlight, singularity
- * - Nostalgia: twirl, warp, ripple, pulsar, hallucia
+ * - Nostalgia: twirl, warp, ripple, pulsar, hallucia, scribble, galaxy, lightning, dot-plane, strawberryaid
  * - Simple: blank, logo, album-art
  */
 export const VISUALIZATION_TYPES: string[] = [

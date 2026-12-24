@@ -16,7 +16,7 @@ A beautiful, feature-rich media player for macOS, Windows, and Linux.
 
 Play your music with stunning real-time visualizations. ONIXPlayer supports MP3, FLAC, WAV, OGG, M4A, AAC, and WMA formats out of the box, with a built-in equalizer (Flat, Rock, Pop, Jazz, Bass Boost, Vocal, Treble Boost presets).
 
-**17 Real-Time Visualizations**, grouped as they appear in the menu:
+**24 Real-Time Visualizations**, grouped as they appear in the menu:
 
 **Bars & Waves:**
 
@@ -50,11 +50,21 @@ Play your music with stunning real-time visualizations. ONIXPlayer supports MP3,
 
 * **Warp** — Cubic radial distortion, holding the middle still while the rim shears away
 
-* **Ripple** — The radius folded into bands that stand as concentric rings while content drifts out through them
+* **Ripple** — The sound wave running down a stack of growing rings, in colours that drift and jump on the beat
 
 * **Pulsar** — Mirrored curved waveforms wrapping a pulsing central circle; bass hits either reverse the spin or jump the palette and invert the waveforms
 
 * **Hallucia** — Spectral differential rotation, winding bands into spiral filaments
+
+* **Scribble** — One looping line, each loop thrown outward by its band
+
+* **Galaxy** — Curved arms from the centre, each as long as its band is loud
+
+* **Lightning** — Jagged arms kicked aside by the spectrum
+
+* **Dot Plane** — A tilted field of dots pushed up by the spectrum
+
+* **Strawberryaid** — A beating ring and a jagged bolt drawn out in a twisting stretch
 
 **Simple:**
 
