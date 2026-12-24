@@ -12,14 +12,31 @@
  * until the next frame.
  *
  * Nothing here changes what it is at random; a given visualization behaves the
- * same way every time it is selected. The one exception is the pulse, which
- * fires off a loud bass hit and then only some of the time - a response to the
- * audio rather than a choice about what the visualization is, and it is how
- * Reactor gates its own flash.
+ * same way every time it is selected. The exceptions are the pulse and the
+ * flashes, which fire off the bass and then only some of the time - a response
+ * to the audio rather than a choice about what the visualization is, and it is
+ * how Reactor gates its own flash.
  *
  * @module app/components/audio/audio-outlet/visualizations/feedback-engine
  */
 
+import {BoltGenerator} from './feedback/bolt-generator';
+import {DotPlaneGenerator} from './feedback/dot-plane-generator';
+import {GlowGenerator} from './feedback/glow-generator';
+import {KaleidoGenerator} from './feedback/kaleido-generator';
+import {FeedbackSurface} from './feedback/feedback-surface';
+import {PulseRingGenerator} from './feedback/pulse-ring-generator';
+import {PaletteCycle} from './feedback/palette-cycle';
+import {ReactorBeat} from './feedback/reactor-beat';
+import {StepClock} from './feedback/step-clock';
+import type {SurfaceFrame} from './feedback/surface-frame';
+import type {SurfaceGenerator} from './feedback/surface-generator';
+import type {SurfaceGeneratorConstructor} from './feedback/surface-generator-constructor';
+import {SurfaceMesh} from './feedback/surface-mesh';
+import {uncappedBass} from './feedback/uncapped-bass';
+import {WaveLineGenerator} from './feedback/wave-line-generator';
+import {WaveRingGenerator} from './feedback/wave-ring-generator';
+import {WhiteFlash} from './feedback/white-flash';
 import {Visualization, VisualizationConfig, WebGLVisualization} from './visualization';
 
 // ============================================================================
@@ -52,6 +69,9 @@ const PALETTE_HEX_STRIDE: number = 6;
 /** Radix used to read the palette hex strings. */
 const HEX_RADIX: number = 16;
 
+/** Milliseconds in a second. */
+const MS_PER_SECOND: number = 1000;
+
 /** Largest value of a colour channel. */
 const CHANNEL_MAX: number = 255;
 
@@ -76,11 +96,11 @@ const SURFACE_DECAY: number = 0.94;
 // Geometry budget
 // ============================================================================
 
-/** Floats per generator vertex: x, y, intensity. */
-const VERTEX_STRIDE: number = 3;
+/** Bytes per generator vertex: x, y and intensity as floats. */
+const VERTEX_BYTES: number = 12;
 
-/** Vertices a single generator may emit in one frame. */
-const MAX_VERTICES: number = 4096;
+/** Where the intensity sits within a generator vertex, in bytes. */
+const VALUE_OFFSET: number = 8;
 
 /**
  * Gaussian falloff width of the radial waveform, across the surface height.
@@ -93,15 +113,6 @@ const RING_SIGMA: number = 0.00003;
 
 /** Brightness of the radial waveform where it is thickest. */
 const RING_GAIN: number = 0.85;
-
-/** Points along a scribble curve. */
-const SCRIBBLE_POINTS: number = 512;
-
-/** Columns of dots in the dot plane. */
-const DOT_COLUMNS: number = 40;
-
-/** Rows of dots in the dot plane. */
-const DOT_ROWS: number = 28;
 
 /** Bars drawn by the spectrum edge generator. */
 const SPECTRUM_BARS: number = 128;
@@ -181,16 +192,6 @@ const PULSE_STEPS: number = 240;
 /** Palette entries above the background that the white flash reaches into. */
 const PULSE_BACKGROUND_SPAN: number = 32;
 
-/**
- * Frames between warp steps.
- *
- * Ambience::Render at 0x174A07 decrements a counter at [this+0x158] and only
- * advances the surface when it reaches zero, so the effect runs well below the
- * display's frame rate. The divisor the DLL uses has not been read; this is
- * chosen. The canvas is still drawn every frame, so the motion stays smooth.
- */
-const FRAMES_PER_STEP: number = 3;
-
 // ============================================================================
 // Generator tuning
 // ============================================================================
@@ -200,39 +201,6 @@ const GENERATOR_GAIN: number = 0.45;
 
 /** Intensity floor so a silent passage still leaves a trace to warp. */
 const GENERATOR_FLOOR: number = 0.12;
-
-/** Size, in pixels, of a dot-plane point. */
-const DOT_POINT_SIZE: number = 2;
-
-/** Focal length the dot plane projects through, matching the presets' dbl4. */
-const DOT_FOCAL_DEFAULT: number = 384;
-
-/** Depth the dot plane spans, as a multiple of the focal length. */
-const DOT_DEPTH_SPAN: number = 2.5;
-
-/** Speed the dot plane travels toward the viewer, in focal lengths per frame. */
-const DOT_SPEED: number = 0.004;
-
-/** Divisor turning a JiggyScribble parameter into a lobe count. */
-const SCRIBBLE_LOBE_DIVISOR: number = 10;
-
-/** Divisor turning the third JiggyScribble parameter into a radial frequency. */
-const SCRIBBLE_RADIAL_DIVISOR: number = 100;
-
-/** Radius of a scribble at rest, as a fraction of the shorter half-axis. */
-const SCRIBBLE_BASE_RADIUS: number = 0.34;
-
-/** How far the audio pushes a scribble's radius, as the same fraction. */
-const SCRIBBLE_SWING: number = 0.3;
-
-/** Radius of a JDar figure, as a fraction of the shorter half-axis. */
-const JDAR_RADIUS: number = 0.62;
-
-/** Fewest arms a JDar figure may have when its parameter is degenerate. */
-const JDAR_MIN_ARMS: number = 3;
-
-/** Depth of the notch between JDar arms. */
-const JDAR_NOTCH: number = 0.45;
 
 /** Height of a spectrum edge bar at full scale, as a fraction of the surface. */
 const SPECTRUM_HEIGHT: number = 0.42;
@@ -294,6 +262,7 @@ uniform sampler2D uSurface;
 uniform vec2 uSize;
 uniform vec4 uParams;
 uniform float uDecay;
+uniform float uFade;
 uniform float uPhase;
 uniform float uDiffuse;
 uniform float uDiffuseReach;
@@ -368,7 +337,7 @@ void main() {
     value = mix(value, neighbours, uDiffuse);
   }
 
-  gl_FragColor = vec4(value * uDecay, 0.0, 0.0, 1.0);
+  gl_FragColor = vec4(max(0.0, value * uDecay - uFade), 0.0, 0.0, 1.0);
 }
 `;
 
@@ -384,10 +353,32 @@ uniform float uAlpha;
 uniform float uPaletteShift;
 uniform float uBackground;
 
+#ifdef OVERLAY
+uniform sampler2D uOverlay;
+#endif
+
+#ifdef FLASH
+uniform float uFlash;
+
+/* How far up the palette the figure's shade sits during a flash, from its height to its end. */
+#if defined(OVERLAY) && !defined(WHOLE_FIGURE)
+const float FLASH_SHADE_DARK = 0.15;
+#else
+/* Higher where the whole picture is the figure, which would lose its colour. */
+const float FLASH_SHADE_DARK = 0.42;
+#endif
+const float FLASH_SHADE_LIGHT = 0.7;
+#endif
+
 varying vec2 vUv;
 
 void main() {
   float index = texture2D(uSurface, vUv).r;
+#ifdef OVERLAY
+  /* Brightened toward full, so the overlay shows over the surface without flattening it. */
+  float overlay = texture2D(uOverlay, vUv).r;
+  index = 1.0 - (1.0 - index) * (1.0 - overlay);
+#endif
   /*
    * Rotate entries 1..255 and leave 0 pinned as the background.
    *
@@ -410,6 +401,18 @@ void main() {
    */
   float low = 1.0 - clamp(slot / BACKGROUND_SPAN, 0.0, 1.0);
   colour = mix(colour, vec3(1.0), uBackground * low);
+
+#ifdef FLASH
+  /* A flash washes everything white but the figure, which it turns dark. */
+#if defined(OVERLAY) && !defined(WHOLE_FIGURE)
+  float figure = overlay;
+#else
+  float figure = index;
+#endif
+  float shadeLookup = mix(FLASH_SHADE_LIGHT, FLASH_SHADE_DARK, uFlash);
+  vec3 shade = texture2D(uPalette, vec2(shadeLookup, 0.5)).rgb;
+  colour = mix(colour, mix(vec3(1.0), shade, figure), uFlash);
+#endif
 
   gl_FragColor = vec4(colour * uAlpha, 1.0);
 }
@@ -505,12 +508,10 @@ const GENERATOR_VERTEX_SHADER: string = `
 attribute vec2 aPosition;
 attribute float aValue;
 uniform vec2 uSize;
-uniform float uPointSize;
 varying float vValue;
 void main() {
   vec2 clip = (aPosition / uSize) * 2.0 - 1.0;
   gl_Position = vec4(clip, 0.0, 1.0);
-  gl_PointSize = uPointSize;
   vValue = aValue;
 }
 `;
@@ -553,6 +554,67 @@ export const WARP_BODIES: Readonly<Record<string, string>> = {
     th2 = th + p1;
     if (r2 <= 0.0) { polar = false; src = pos; }
   `,
+
+  /**
+   * Stack rings that start dbl2 of the height wide and grow with the radius by
+   * dbl3, turning by dbl1.
+   *
+   * The inner half of each ring copies the rim of the ring it rises from, and
+   * the outer half is pressed up against its own rim. dbl4 is a small push that
+   * never stops, so marks spill over each rim into the next ring down.
+   */
+  RingStack: `
+    /* Half pace, so nothing moves further in a step than it does in RippleWarp. */
+    const float PACE = 0.5;
+    float maxR = max(length(size) * 0.5, EPSILON);
+    float band = max(abs(p2) * size.y, EPSILON) * (1.0 + p3 * r / maxR);
+    float within = fract(r / band);
+    r2 = r - band * (min(within, 1.0 - within) * PACE + p4);
+    th2 = th + p1;
+    if (r2 <= 0.0) { polar = false; src = pos; }
+  `,
+
+  /** Leave everything where it is, so a figure only glows and fades. */
+  Still: `
+    polar = false;
+  `,
+
+  /**
+   * Hold the middle still while the rim turns by dbl1 and is carried outward by
+   * dbl2 of the height. The turn grows with the radius and the stretch with its cube.
+   */
+  Stretch: `
+    float t = r / max(size.x * 0.5, EPSILON);
+    th2 = th + p1 * t;
+    r2 = r - size.y * p2 * t * t * t;
+  `,
+
+  /**
+   * Split the surface into rings dbl2 of the height wide, turning by dbl1.
+   *
+   * Each ring swells outward from its inner edge, strongest just outside it and
+   * still at its outer edge, so nothing drawn crosses from one ring to the next
+   * except by diffusing.
+   */
+  RingSwell: `
+    float band = max(size.y * p2, EPSILON);
+    float within = fract(r / band);
+    float rise = 1.0 - within;
+    r2 = r + band * (max(0.0, within - rise * rise * rise) - within);
+    th2 = th + p1;
+  `,
+
+  /** Turn by dbl1 and stream outward, faster toward the rim: dbl2 of the width. */
+  Zoom: `
+    th2 = th + p1;
+    r2 = r - size.x * p2 * r / (length(size) * 0.5);
+  `,
+
+  /** Shear neighbouring rings against each other: dbl1 waves of dbl2 radians. */
+  Twirlocity: `
+    th2 = th + p2 * sin(p1 * 3.14159265 * r / (size.y * 0.5));
+    r2 = r - size.x * p3 * r / (length(size) * 0.5);
+  `,
 };
 
 // ============================================================================
@@ -568,14 +630,8 @@ export interface GeneratorStage {
   readonly args: readonly number[];
 }
 
-/** Everything one visualization in either bank needs in order to run. */
-export interface FeedbackSpec {
-  /** Display name. */
-  readonly name: string;
-
-  /** Category the visualization is filed under. */
-  readonly category: string;
-
+/** One picture fed back into itself: how it moves, fades and softens, and what is drawn into it. */
+export interface FeedbackLayer {
   /** Key into {@link WARP_BODIES}. */
   readonly warp: string;
 
@@ -587,9 +643,6 @@ export interface FeedbackSpec {
 
   /** Generators drawn after the warp. */
   readonly post: readonly GeneratorStage[];
-
-  /** 256 packed RGB triples, one byte per channel. */
-  readonly palette: Uint8Array;
 
   /**
    * How much of each pixel is taken from its neighbours per step, 0 to 1.
@@ -608,6 +661,36 @@ export interface FeedbackSpec {
    */
   readonly diffuseReach: number;
 
+  /** What a pixel is multiplied by each step. */
+  readonly decay?: number;
+
+  /**
+   * What a pixel loses each step on top of the decay.
+   *
+   * The surface holds bytes, and a dim one rounds back up to itself when
+   * multiplied, so without this the faintest marks never clear.
+   */
+  readonly fade?: number;
+
+  /**
+   * Milliseconds between steps, keeping one speed at any frame rate.
+   *
+   * Without it the surface steps every third frame.
+   */
+  readonly stepIntervalMs?: number;
+}
+
+/** Everything one visualization in either bank needs in order to run. */
+export interface FeedbackSpec extends FeedbackLayer {
+  /** Display name. */
+  readonly name: string;
+
+  /** Category the visualization is filed under. */
+  readonly category: string;
+
+  /** 256 packed RGB triples, one byte per channel. */
+  readonly palette: Uint8Array;
+
   /**
    * Whether a loud bass hit can fire a pulse.
    *
@@ -615,7 +698,62 @@ export interface FeedbackSpec {
    * band out from the centre, and takes the background white while it runs.
    */
   readonly pulses: boolean;
+
+  /** Height of the surface in pixels, for figures finer than a soft trace. */
+  readonly surfaceHeight?: number;
+
+  /**
+   * A second picture shown over the first, with a movement of its own.
+   *
+   * For a figure that has to keep its shape while the rest is pulled about.
+   */
+  readonly overlay?: FeedbackLayer;
+
+  /**
+   * Whether heavy bass does what it does to Reactor.
+   *
+   * The hue drifts throughout. A hit throws it across the colour wheel, turns
+   * round every warp's dbl1, which must be its spin, and may flash white. The
+   * flash only shows on a preset with an overlay.
+   */
+  readonly reactorBeat?: boolean;
+
+  /**
+   * Whether some beats flash the frame white, which holds and then fades.
+   *
+   * The whole picture turns dark against it, overlay and all. Needs a preset that
+   * steps at least thirty times a second, so that no beat is missed. Ignored with
+   * {@link reactorBeat}, which has its own.
+   */
+  readonly whiteFlash?: boolean;
+
+  /** Degrees every colour turns round the wheel each second. Ignored with {@link reactorBeat}, which has its own. */
+  readonly hueTurn?: number;
+
+  /** Seconds of sound to hear before {@link hueTurn} starts, so that the preset's own colours are seen first. */
+  readonly hueHoldSeconds?: number;
 }
+
+/** A layer with what it needs to run. */
+interface RunningLayer {
+  readonly layer: FeedbackLayer;
+  readonly surface: FeedbackSurface;
+  readonly clock: StepClock;
+  readonly program: WebGLProgram;
+  readonly uniforms: Readonly<Record<string, WebGLUniformLocation | null>>;
+}
+
+/** The generators that draw geometry, by the kind a stage asks for. */
+const GEOMETRY_GENERATORS: ReadonlyMap<string, SurfaceGeneratorConstructor> =
+  new Map<string, SurfaceGeneratorConstructor>([
+    ['DotPlane', DotPlaneGenerator],
+    ['Kaleido', KaleidoGenerator],
+    ['PulseRing', PulseRingGenerator],
+    ['Bolt', BoltGenerator],
+    ['WaveLine', WaveLineGenerator],
+    ['Glow', GlowGenerator],
+    ['WaveRing', WaveRingGenerator],
+  ]);
 
 /**
  * Splits a `Name a b c d` generator string into its parts.
@@ -704,8 +842,10 @@ export abstract class FeedbackVisualization extends WebGLVisualization {
   /** The preset this instance runs. */
   private readonly spec: FeedbackSpec;
 
-  /** Compiled programs, one per pass. */
-  private warpProgram: WebGLProgram | null = null;
+  /** The preset's own layer, then its overlay if it has one. */
+  private readonly layers: RunningLayer[] = [];
+
+  /** Compiled programs, one per pass beyond the warps. */
   private presentProgram: WebGLProgram | null = null;
   private generatorProgram: WebGLProgram | null = null;
 
@@ -726,21 +866,31 @@ export abstract class FeedbackVisualization extends WebGLVisualization {
   private readonly waveTexels: Uint8Array<ArrayBuffer> =
     new Uint8Array(WAVE_TEXTURE_WIDTH * RGBA_STRIDE) as Uint8Array<ArrayBuffer>;
 
-  /** Ping-pong colour attachments holding the indexed surface. */
-  private readonly surfaceTextures: (WebGLTexture | null)[] = [null, null];
-  private readonly surfaceBuffers: (WebGLFramebuffer | null)[] = [null, null];
-
   /** Set once destroy() runs so a trailing frame cannot touch the released context. */
   private destroyed: boolean = false;
-
-  /** Index of the attachment holding the current frame. */
-  private front: number = 0;
 
   /** The preset's palette, as a 256 by 1 texture. */
   private paletteTexture: WebGLTexture | null = null;
 
+  /** Colours, spin and flash, for the presets that take them from the beat. */
+  private readonly beat: ReactorBeat | null;
+
+  /** The white flash, for the presets that ask for one without the rest. */
+  private readonly whiteFlash: WhiteFlash | null;
+
+  /** Colours that turn steadily, for the presets that ask for it. */
+  private readonly turningColours: PaletteCycle | null;
+
+  /** Seconds of sound still to be heard before the colours start to turn. */
+  private hueHoldLeft: number;
+
+  /** When the colours were last turned, in milliseconds. Null before the first frame. */
+  private lastColourTurn: number | null = null;
+
+  /** The palette as the texture holds it. */
+  private readonly paletteTexels: Uint8Array = new Uint8Array(PALETTE_SIZE * RGBA_STRIDE);
+
   /** Cached uniform locations. */
-  private readonly warpUniforms: Record<string, WebGLUniformLocation | null> = {};
   private readonly presentUniforms: Record<string, WebGLUniformLocation | null> = {};
   private readonly generatorUniforms: Record<string, WebGLUniformLocation | null> = {};
 
@@ -754,16 +904,17 @@ export abstract class FeedbackVisualization extends WebGLVisualization {
   /** Frequency bins. */
   private bins: Uint8Array<ArrayBuffer>;
 
-  /** Staging array the generators write vertices into. */
-  private readonly vertices: Float32Array<ArrayBuffer> =
-    new Float32Array(MAX_VERTICES * VERTEX_STRIDE) as Float32Array<ArrayBuffer>;
+  /** The same in decibels, which the beats are heard in. */
+  private decibels: Float32Array<ArrayBuffer>;
 
+  /** Geometry the generators add to, flushed after each one. */
+  private readonly mesh: SurfaceMesh = new SurfaceMesh();
+
+  /** The spec's geometry generators, which keep their motion between steps. */
+  private readonly geometry: ReadonlyMap<GeneratorStage, SurfaceGenerator>;
 
   /** Smoothed bass level, 0 to 1. */
   private bass: number = 0;
-
-  /** Frames since the last warp step, against {@link FRAMES_PER_STEP}. */
-  private sinceStep: number = 0;
 
   /** Progress through a pulse, 0 to 1. Negative when none is running. */
   private pulse: number = -1;
@@ -785,14 +936,21 @@ export abstract class FeedbackVisualization extends WebGLVisualization {
     this.spec = spec;
     this.name = spec.name;
     this.category = spec.category;
+    this.beat = spec.reactorBeat ? new ReactorBeat(spec.palette) : null;
+    this.hueHoldLeft = spec.hueHoldSeconds ?? 0;
+    this.whiteFlash = spec.whiteFlash && !this.beat ? new WhiteFlash() : null;
+    this.turningColours = spec.hueTurn !== undefined && !this.beat ? new PaletteCycle(spec.palette, spec.hueTurn) : null;
+    this.geometry = buildGeometry(layersOf(spec).flatMap((layer: FeedbackLayer): readonly GeneratorStage[] => [...layer.pre, ...layer.post]));
     this.samples = new Uint8Array(this.analyser.fftSize) as Uint8Array<ArrayBuffer>;
     this.bins = new Uint8Array(this.analyser.frequencyBinCount) as Uint8Array<ArrayBuffer>;
+    this.decibels = new Float32Array(this.analyser.frequencyBinCount) as Float32Array<ArrayBuffer>;
     this.initGL();
   }
 
   protected override onFftSizeChanged(): void {
     this.samples = new Uint8Array(this.analyser.fftSize) as Uint8Array<ArrayBuffer>;
     this.bins = new Uint8Array(this.analyser.frequencyBinCount) as Uint8Array<ArrayBuffer>;
+    this.decibels = new Float32Array(this.analyser.frequencyBinCount) as Float32Array<ArrayBuffer>;
   }
 
   // ==========================================================================
@@ -803,14 +961,11 @@ export abstract class FeedbackVisualization extends WebGLVisualization {
   private initGL(): void {
     const gl: WebGLRenderingContext = this.gl;
 
-    const body: string = WARP_BODIES[this.spec.warp];
-    if (!body) throw new Error(`Unknown warp: ${this.spec.warp}`);
-
-    this.warpProgram = this.createProgram(
+    for (const layer of layersOf(this.spec)) this.layers.push(this.createLayer(layer));
+    this.presentProgram = this.createProgram(
       QUAD_VERTEX_SHADER,
-      WARP_FRAGMENT_SHADER.replace('/*BODY*/', body)
+      `${this.spec.overlay ? '#define OVERLAY\n' : ''}${this.canFlash() ? '#define FLASH\n' : ''}${this.whiteFlash ? '#define WHOLE_FIGURE\n' : ''}${PRESENT_FRAGMENT_SHADER}`
     );
-    this.presentProgram = this.createProgram(QUAD_VERTEX_SHADER, PRESENT_FRAGMENT_SHADER);
     this.generatorProgram = this.createProgram(
       GENERATOR_VERTEX_SHADER,
       GENERATOR_FRAGMENT_SHADER
@@ -836,15 +991,10 @@ export abstract class FeedbackVisualization extends WebGLVisualization {
       gl.RGBA, gl.UNSIGNED_BYTE, this.waveTexels
     );
 
-    for (const key of [
-      'uSurface', 'uSize', 'uParams', 'uDecay', 'uPhase', 'uDiffuse', 'uDiffuseReach',
-    ]) {
-      this.warpUniforms[key] = gl.getUniformLocation(this.warpProgram, key);
-    }
-    for (const key of ['uSurface', 'uPalette', 'uAlpha', 'uPaletteShift', 'uBackground']) {
+    for (const key of ['uSurface', 'uPalette', 'uAlpha', 'uPaletteShift', 'uBackground', 'uOverlay', 'uFlash']) {
       this.presentUniforms[key] = gl.getUniformLocation(this.presentProgram, key);
     }
-    for (const key of ['uSize', 'uPointSize']) {
+    for (const key of ['uSize']) {
       this.generatorUniforms[key] = gl.getUniformLocation(this.generatorProgram, key);
     }
 
@@ -858,21 +1008,36 @@ export abstract class FeedbackVisualization extends WebGLVisualization {
 
     this.generatorBuffer = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, this.generatorBuffer);
-    gl.bufferData(gl.ARRAY_BUFFER, this.vertices.byteLength, gl.DYNAMIC_DRAW);
+    gl.bufferData(gl.ARRAY_BUFFER, this.mesh.byteLength, gl.DYNAMIC_DRAW);
 
     this.uploadPalette();
+  }
+
+  /**
+   * Compiles a layer's warp and gives it a surface, which is sized later.
+   *
+   * @param layer - The layer to set up
+   * @returns The layer, ready to run
+   * @throws Error if it names a warp that does not exist
+   */
+  private createLayer(layer: FeedbackLayer): RunningLayer {
+    const body: string = WARP_BODIES[layer.warp];
+    if (!body) throw new Error(`Unknown warp: ${layer.warp}`);
+
+    const program: WebGLProgram = this.createProgram(QUAD_VERTEX_SHADER, WARP_FRAGMENT_SHADER.replace('/*BODY*/', body));
+    const uniforms: Record<string, WebGLUniformLocation | null> = {};
+    for (const key of [
+      'uSurface', 'uSize', 'uParams', 'uDecay', 'uFade', 'uPhase', 'uDiffuse', 'uDiffuseReach',
+    ]) {
+      uniforms[key] = this.gl.getUniformLocation(program, key);
+    }
+    return {layer, surface: new FeedbackSurface(this.gl), clock: new StepClock(layer.stepIntervalMs), program, uniforms};
   }
 
   /** Uploads the preset's palette as a 256 by 1 RGBA texture. */
   private uploadPalette(): void {
     const gl: WebGLRenderingContext = this.gl;
-    const texels: Uint8Array = new Uint8Array(PALETTE_SIZE * RGBA_STRIDE);
-    for (let i: number = 0; i < PALETTE_SIZE; i++) {
-      texels[i * RGBA_STRIDE] = this.spec.palette[i * RGB_STRIDE];
-      texels[i * RGBA_STRIDE + 1] = this.spec.palette[i * RGB_STRIDE + 1];
-      texels[i * RGBA_STRIDE + 2] = this.spec.palette[i * RGB_STRIDE + 2];
-      texels[i * RGBA_STRIDE + 3] = CHANNEL_MAX;
-    }
+    this.packPalette(this.spec.palette);
 
     this.paletteTexture = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, this.paletteTexture);
@@ -882,8 +1047,48 @@ export abstract class FeedbackVisualization extends WebGLVisualization {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     gl.texImage2D(
       gl.TEXTURE_2D, 0, gl.RGBA, PALETTE_SIZE, 1, 0,
-      gl.RGBA, gl.UNSIGNED_BYTE, texels
+      gl.RGBA, gl.UNSIGNED_BYTE, this.paletteTexels
     );
+  }
+
+  /** Moves the preset's changing colours on, and puts them on the graphics card. */
+  private updateColours(): void {
+    const palette: Uint8Array | undefined = this.beat?.update(this.bins, performance.now()) ?? this.turnColours();
+    if (!palette) return;
+
+    const gl: WebGLRenderingContext = this.gl;
+    this.packPalette(palette);
+    gl.bindTexture(gl.TEXTURE_2D, this.paletteTexture);
+    gl.texSubImage2D(
+      gl.TEXTURE_2D, 0, 0, 0, PALETTE_SIZE, 1,
+      gl.RGBA, gl.UNSIGNED_BYTE, this.paletteTexels
+    );
+  }
+
+  /** Turns the colours by the time since they were last turned. */
+  private turnColours(): Uint8Array | undefined {
+    const now: number = performance.now();
+    const seconds: number = (now - (this.lastColourTurn ?? now)) / MS_PER_SECOND;
+    this.lastColourTurn = now;
+    if (this.hueHoldLeft > 0) {
+      if (this.bins.some((level: number): boolean => level > 0)) this.hueHoldLeft -= seconds;
+      return undefined;
+    }
+    return this.turningColours?.update(seconds, false);
+  }
+
+  /**
+   * Spreads packed RGB colours into the RGBA layout the texture takes.
+   *
+   * @param palette - 256 packed RGB triples
+   */
+  private packPalette(palette: Uint8Array): void {
+    for (let i: number = 0; i < PALETTE_SIZE; i++) {
+      this.paletteTexels[i * RGBA_STRIDE] = palette[i * RGB_STRIDE];
+      this.paletteTexels[i * RGBA_STRIDE + 1] = palette[i * RGB_STRIDE + 1];
+      this.paletteTexels[i * RGBA_STRIDE + 2] = palette[i * RGB_STRIDE + 2];
+      this.paletteTexels[i * RGBA_STRIDE + 3] = CHANNEL_MAX;
+    }
   }
 
   /**
@@ -942,59 +1147,27 @@ export abstract class FeedbackVisualization extends WebGLVisualization {
     if (this.width <= 0 || this.height <= 0) return;
 
     const aspect: number = this.width / this.height;
-    const height: number = SURFACE_HEIGHT;
-    const width: number = Math.max(1, Math.min(SURFACE_MAX_WIDTH, Math.round(height * aspect)));
+    const height: number = this.spec.surfaceHeight ?? SURFACE_HEIGHT;
+    const maxWidth: number = Math.round(SURFACE_MAX_WIDTH * height / SURFACE_HEIGHT);
+    const width: number = Math.max(1, Math.min(maxWidth, Math.round(height * aspect)));
 
-    if (width === this.surfaceWidth && height === this.surfaceHeight && this.surfaceTextures[0]) {
+    if (width === this.surfaceWidth && height === this.surfaceHeight && this.isReady()) {
       return;
     }
 
     this.surfaceWidth = width;
     this.surfaceHeight = height;
-    this.createSurfaces();
+    for (const {surface} of this.layers) surface.resize(width, height);
   }
 
-  /** (Re)creates the ping-pong attachments at the current surface size. */
-  private createSurfaces(): void {
-    const gl: WebGLRenderingContext = this.gl;
-    this.deleteSurfaces();
-
-    for (let i: number = 0; i < this.surfaceTextures.length; i++) {
-      const texture: WebGLTexture | null = gl.createTexture();
-      gl.bindTexture(gl.TEXTURE_2D, texture);
-      gl.texImage2D(
-        gl.TEXTURE_2D, 0, gl.RGBA, this.surfaceWidth, this.surfaceHeight, 0,
-        gl.RGBA, gl.UNSIGNED_BYTE, null
-      );
-      // Linear sampling is what keeps the warp smooth instead of blocky; the
-      // bounds test in the shader is then the only edge rule that applies.
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-
-      const buffer: WebGLFramebuffer | null = gl.createFramebuffer();
-      gl.bindFramebuffer(gl.FRAMEBUFFER, buffer);
-      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
-      gl.clearColor(0, 0, 0, 1);
-      gl.clear(gl.COLOR_BUFFER_BIT);
-
-      this.surfaceTextures[i] = texture;
-      this.surfaceBuffers[i] = buffer;
-    }
-
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  /** Whether the present pass has a flash to show. */
+  private canFlash(): boolean {
+    return this.whiteFlash !== null || this.spec.overlay !== undefined;
   }
 
-  /** Releases the ping-pong attachments. */
-  private deleteSurfaces(): void {
-    const gl: WebGLRenderingContext = this.gl;
-    for (let i: number = 0; i < this.surfaceTextures.length; i++) {
-      if (this.surfaceTextures[i]) gl.deleteTexture(this.surfaceTextures[i]);
-      if (this.surfaceBuffers[i]) gl.deleteFramebuffer(this.surfaceBuffers[i]);
-      this.surfaceTextures[i] = null;
-      this.surfaceBuffers[i] = null;
-    }
+  /** Whether every layer has somewhere to draw. */
+  private isReady(): boolean {
+    return this.layers.every(({surface}: RunningLayer): boolean => surface.isReady);
   }
 
   // ==========================================================================
@@ -1006,29 +1179,43 @@ export abstract class FeedbackVisualization extends WebGLVisualization {
     this.updateFade();
 
     if (this.width <= 0 || this.height <= 0) return;
-    if (!this.surfaceTextures[0]) {
+    if (!this.isReady()) {
       this.onResize();
-      if (!this.surfaceTextures[0]) return;
+      if (!this.isReady()) return;
     }
-    if (!this.warpProgram || !this.presentProgram || !this.generatorProgram) return;
+    if (!this.presentProgram || !this.generatorProgram) return;
 
     this.analyser.getByteTimeDomainData(this.samples);
     this.analyser.getByteFrequencyData(this.bins);
+    this.analyser.getFloatFrequencyData(this.decibels);
     this.updateEnvelope();
 
-    // The surface advances on a divider, but the canvas is drawn every frame.
-    this.sinceStep++;
-    if (this.sinceStep >= FRAMES_PER_STEP) {
-      this.sinceStep = 0;
-      // The engine's frame order: pre-shift generators are laid down, warped in
-      // the same frame, then post-shift generators go on top untouched.
-      this.uploadWaveform();
-      this.runGenerators(this.spec.pre);
-      this.runWarp();
-      this.runGenerators(this.spec.post);
-      this.updatePulse();
+    // Each surface advances at its own rate, but the canvas is drawn every frame.
+    const now: number = performance.now();
+    for (const running of this.layers) {
+      const due: number = running.clock.due(now);
+      for (let step: number = 0; step < due; step++) this.stepLayer(running);
     }
+    this.updateColours();
     this.present();
+  }
+
+  /**
+   * Moves one layer on by a step.
+   *
+   * @param running - The layer to move on
+   */
+  private stepLayer(running: RunningLayer): void {
+    // The engine's frame order: pre-shift generators are laid down, warped in
+    // the same frame, then post-shift generators go on top untouched.
+    this.uploadWaveform();
+    this.runGenerators(running.layer.pre, running.surface);
+    this.runWarp(running);
+    this.runGenerators(running.layer.post, running.surface);
+    if (running === this.layers[0]) {
+      this.updatePulse();
+      this.whiteFlash?.hear(uncappedBass(this.decibels), performance.now());
+    }
   }
 
   /** Packs the time-domain samples into the texture the trace pass reads. */
@@ -1142,33 +1329,37 @@ export abstract class FeedbackVisualization extends WebGLVisualization {
     this.phase = (this.phase + PHASE_BASE_RATE + this.bass * PHASE_BASS_RATE) % TWO_PI;
   }
 
-  /** Runs the warp into the back attachment, then swaps. */
-  private runWarp(): void {
+  /**
+   * Runs a layer's warp into its back attachment, then swaps.
+   *
+   * @param running - The layer to move on
+   */
+  private runWarp({layer, surface, program, uniforms}: RunningLayer): void {
     const gl: WebGLRenderingContext = this.gl;
-    const back: number = 1 - this.front;
-    const args: readonly number[] = this.spec.warpArgs;
+    const args: readonly number[] = layer.warpArgs;
 
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.surfaceBuffers[back]);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, surface.backBuffer);
     gl.viewport(0, 0, this.surfaceWidth, this.surfaceHeight);
     gl.disable(gl.BLEND);
-    gl.useProgram(this.warpProgram);
-    this.bindQuad(this.warpProgram!);
+    gl.useProgram(program);
+    this.bindQuad(program);
 
     gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, this.surfaceTextures[this.front]);
-    gl.uniform1i(this.warpUniforms['uSurface'], 0);
-    gl.uniform2f(this.warpUniforms['uSize'], this.surfaceWidth, this.surfaceHeight);
+    gl.bindTexture(gl.TEXTURE_2D, surface.texture);
+    gl.uniform1i(uniforms['uSurface'], 0);
+    gl.uniform2f(uniforms['uSize'], this.surfaceWidth, this.surfaceHeight);
     gl.uniform4f(
-      this.warpUniforms['uParams'],
-      args[0] ?? 0, args[1] ?? 0, args[2] ?? 0, args[3] ?? 0
+      uniforms['uParams'],
+      (args[0] ?? 0) * (this.beat?.spin ?? 1), args[1] ?? 0, args[2] ?? 0, args[3] ?? 0
     );
-    gl.uniform1f(this.warpUniforms['uDecay'], SURFACE_DECAY);
-    gl.uniform1f(this.warpUniforms['uDiffuse'], this.spec.diffuse);
-    gl.uniform1f(this.warpUniforms['uDiffuseReach'], this.spec.diffuseReach);
-    gl.uniform1f(this.warpUniforms['uPhase'], this.phase);
+    gl.uniform1f(uniforms['uDecay'], layer.decay ?? SURFACE_DECAY);
+    gl.uniform1f(uniforms['uFade'], layer.fade ?? 0);
+    gl.uniform1f(uniforms['uDiffuse'], layer.diffuse);
+    gl.uniform1f(uniforms['uDiffuseReach'], layer.diffuseReach);
+    gl.uniform1f(uniforms['uPhase'], this.phase);
 
     gl.drawArrays(gl.TRIANGLES, 0, 6);
-    this.front = back;
+    surface.swap();
   }
 
   /** Draws the canvas from the current attachment through the palette. */
@@ -1182,7 +1373,7 @@ export abstract class FeedbackVisualization extends WebGLVisualization {
     this.bindQuad(this.presentProgram!);
 
     gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, this.surfaceTextures[this.front]);
+    gl.bindTexture(gl.TEXTURE_2D, this.layers[0].surface.texture);
     gl.uniform1i(this.presentUniforms['uSurface'], 0);
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, this.paletteTexture);
@@ -1197,6 +1388,15 @@ export abstract class FeedbackVisualization extends WebGLVisualization {
       this.presentUniforms['uBackground'],
       this.pulse >= 0 ? 1 - this.pulse : 0
     );
+    const overlay: RunningLayer | undefined = this.layers[1];
+    if (overlay) {
+      gl.activeTexture(gl.TEXTURE2);
+      gl.bindTexture(gl.TEXTURE_2D, overlay.surface.texture);
+      gl.uniform1i(this.presentUniforms['uOverlay'], 2);
+    }
+    if (this.canFlash()) {
+      gl.uniform1f(this.presentUniforms['uFlash'], this.beat?.flash ?? this.whiteFlash?.levelAt(performance.now()) ?? 0);
+    }
 
     gl.drawArrays(gl.TRIANGLES, 0, 6);
     gl.activeTexture(gl.TEXTURE0);
@@ -1220,25 +1420,27 @@ export abstract class FeedbackVisualization extends WebGLVisualization {
   // ==========================================================================
 
   /**
-   * Draws every generator in a stage list into the current attachment.
+   * Draws every generator in a stage list onto a surface.
    *
-   * @param stages - The preset's pre- or post-shift generators
+   * @param stages - A layer's pre- or post-shift generators
+   * @param surface - The layer's surface
    */
-  private runGenerators(stages: readonly GeneratorStage[]): void {
+  private runGenerators(stages: readonly GeneratorStage[], surface: FeedbackSurface): void {
     if (stages.length === 0) return;
 
     const gl: WebGLRenderingContext = this.gl;
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.surfaceBuffers[this.front]);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, surface.frontBuffer);
     gl.viewport(0, 0, this.surfaceWidth, this.surfaceHeight);
     gl.enable(gl.BLEND);
     // The engine wrote generator output straight over the surface additively,
     // letting indices pile up where strokes cross.
     gl.blendFunc(gl.ONE, gl.ONE);
 
-    // Both generators are full-screen passes rather than geometry, so neither
-    // stages vertices; an unknown name simply draws nothing.
+    // An unknown name simply draws nothing.
     for (const stage of stages) {
-      if (stage.kind === 'Trace') this.runTrace(stage.args);
+      const generator: SurfaceGenerator | undefined = this.geometry.get(stage);
+      if (generator) this.runGeometry(generator);
+      else if (stage.kind === 'Trace') this.runTrace(stage.args);
       else if (stage.kind === 'CircleWaveform') this.runRadial(stage.args);
     }
 
@@ -1246,39 +1448,57 @@ export abstract class FeedbackVisualization extends WebGLVisualization {
   }
 
   /**
-   * Reads a time-domain sample as a signed deflection.
+   * Draws one geometry generator into the current attachment.
    *
-   * @param fraction - Position along the buffer, 0 to 1
-   * @returns Deflection, roughly -1 to 1
+   * @param generator - The generator to advance and draw
    */
-  private sampleAt(fraction: number): number {
-    const length: number = this.samples.length;
-    if (length === 0) return 0;
-    const index: number = Math.min(length - 1, Math.floor(fraction * length));
-    return (this.samples[index] - SAMPLE_CENTRE) / SAMPLE_CENTRE;
-  }
+  private runGeometry(generator: SurfaceGenerator): void {
+    const gl: WebGLRenderingContext = this.gl;
+    const program: WebGLProgram | null = this.generatorProgram;
+    if (!program) return;
 
-  /**
-   * Reads a frequency bin.
-   *
-   * @param fraction - Position across the spectrum, 0 to 1
-   * @returns Magnitude, 0 to 1
-   */
-  private binAt(fraction: number): number {
-    const length: number = this.bins.length;
-    if (length === 0) return 0;
-    const index: number = Math.min(length - 1, Math.floor(fraction * length));
-    return this.bins[index] / CHANNEL_MAX;
+    const frame: SurfaceFrame = {
+      samples: this.samples,
+      bins: this.bins,
+      decibels: this.decibels,
+      width: this.surfaceWidth,
+      height: this.surfaceHeight,
+    };
+    this.mesh.clear();
+    generator.draw(this.mesh, frame);
+    if (this.mesh.vertexCount === 0) return;
+
+    gl.useProgram(program);
+    gl.uniform2f(this.generatorUniforms['uSize'], this.surfaceWidth, this.surfaceHeight);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.generatorBuffer);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.mesh.vertices);
+
+    const position: number = gl.getAttribLocation(program, 'aPosition');
+    const value: number = gl.getAttribLocation(program, 'aValue');
+    gl.enableVertexAttribArray(position);
+    gl.enableVertexAttribArray(value);
+    gl.vertexAttribPointer(position, 2, gl.FLOAT, false, VERTEX_BYTES, 0);
+    gl.vertexAttribPointer(value, 1, gl.FLOAT, false, VERTEX_BYTES, VALUE_OFFSET);
+
+    // Drawn afresh every step over its own trail, so it brightens toward full
+    // rather than adding past it and flattening into one solid shape.
+    gl.blendFunc(gl.ONE_MINUS_DST_COLOR, gl.ONE);
+    gl.drawArrays(gl.TRIANGLES, 0, this.mesh.vertexCount);
+    gl.blendFunc(gl.ONE, gl.ONE);
+    // The quad passes read positions alone and may not own this slot.
+    gl.disableVertexAttribArray(value);
   }
 
   public override destroy(): void {
     this.destroyed = true;
     const gl: WebGLRenderingContext = this.gl;
-    this.deleteSurfaces();
+    for (const {surface, program} of this.layers) {
+      surface.release();
+      gl.deleteProgram(program);
+    }
     if (this.paletteTexture) gl.deleteTexture(this.paletteTexture);
     if (this.quadBuffer) gl.deleteBuffer(this.quadBuffer);
     if (this.generatorBuffer) gl.deleteBuffer(this.generatorBuffer);
-    if (this.warpProgram) gl.deleteProgram(this.warpProgram);
     if (this.presentProgram) gl.deleteProgram(this.presentProgram);
     if (this.generatorProgram) gl.deleteProgram(this.generatorProgram);
     if (this.traceProgram) gl.deleteProgram(this.traceProgram);
@@ -1302,4 +1522,29 @@ export function feedbackVisualization(
       super(config, spec);
     }
   };
+}
+
+/**
+ * Lists a preset's layers in the order they are drawn.
+ *
+ * @param spec - The preset
+ * @returns Its own layer, then its overlay if it has one
+ */
+function layersOf(spec: FeedbackSpec): readonly FeedbackLayer[] {
+  return spec.overlay ? [spec, spec.overlay] : [spec];
+}
+
+/**
+ * Builds the geometry generators a preset's stages call for.
+ *
+ * @param stages - Every stage in the preset
+ * @returns The generators, by the stage that asked for each
+ */
+function buildGeometry(stages: readonly GeneratorStage[]): ReadonlyMap<GeneratorStage, SurfaceGenerator> {
+  const built: Map<GeneratorStage, SurfaceGenerator> = new Map<GeneratorStage, SurfaceGenerator>();
+  for (const stage of stages) {
+    const Constructor: SurfaceGeneratorConstructor | undefined = GEOMETRY_GENERATORS.get(stage.kind);
+    if (Constructor) built.set(stage, new Constructor(stage.args));
+  }
+  return built;
 }

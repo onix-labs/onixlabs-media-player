@@ -9,6 +9,7 @@
  * - Mirrored waveforms on left and right
  * - Arc-based bending creates curved appearance
  * - Central circle pulses with audio
+ * - Black at rest; some bass hits flash it white, which fades back to black
  * - HSL color cycling for smooth transitions
  * - Optimized with canvas reuse and pre-allocated arrays
  * - Waveform rotation independent of trail rotation
@@ -168,7 +169,7 @@ export class PulsarVisualization extends Canvas2DVisualization {
    * Minimum gap between transients acting, in milliseconds.
    *
    * Both responses are dramatic - one reverses the field, the other throws the
-   * palette across the wheel and inverts the frame - so a hit gets ten seconds
+   * palette across the wheel and flashes the frame white - so a hit gets ten seconds
    * to itself. That is long enough for what it did to settle and be read as an
    * event, where at the fraction of a second a beat allows the two branches
    * would trade back and forth and the whole thing would read as a flicker.
@@ -214,26 +215,25 @@ export class PulsarVisualization extends Canvas2DVisualization {
    */
   private static readonly TRANSIENT_HUE_JUMP: number = 137.5;
 
-  /**
-   * The colour the mirrored waveforms take while darkened.
-   *
-   * These strokes are not additive - they land in the trail buffer as they are
-   * - so black does not mean absent. It carves the arms out of the glow they
-   * have been building, which is why the darkened state reads as a shape
-   * rather than as the waveforms having stopped.
-   */
-  private static readonly WAVEFORM_DARK: {r: number; g: number; b: number} = {r: 0, g: 0, b: 0};
+  /** How long a flash stays fully white before it starts to fade, in milliseconds. */
+  private static readonly FLASH_HOLD_MS: number = 2000;
 
   /**
-   * The colour the mirrored waveforms take while lit.
+   * How long a white flash takes to fade back to black once its hold is over, in
+   * milliseconds.
    *
-   * Pure white rather than the pale tint of the current hue. The arms are read
-   * against the ring field they cross, not against the background, and the
-   * rings are themselves lit tints of that same hue - so a tinted arm sat in
-   * the middle of the range it had to stand out from and washed into it. White
-   * and black are the two ends nothing in the field occupies.
+   * With {@link FLASH_HOLD_MS}, well inside {@link TRANSIENT_REFRACTORY_MS}, so
+   * the frame is always black again before another flash can land.
    */
-  private static readonly WAVEFORM_LIT: {r: number; g: number; b: number} = {r: 255, g: 255, b: 255};
+  private static readonly FLASH_FADE_MS: number = 3000;
+
+  /**
+   * How steeply the flash fades.
+   *
+   * Over 1, so that most of the white goes early and little time is spent in the
+   * flat grey between the two.
+   */
+  private static readonly FLASH_FADE_CURVE: number = 2;
 
   /**
    * Opacity of the arms.
@@ -397,13 +397,17 @@ export class PulsarVisualization extends Canvas2DVisualization {
   /** Direction the trail currently rotates, +1 or -1. Flipped by transients. */
   private spinDirection: number = 1;
 
+  /** When the last flash of white went off, in milliseconds, or null before the first. */
+  private lastFlashMs: number | null = null;
+
   /**
-   * Whether the mirrored waveforms are currently drawn black rather than lit.
+   * The grey level that the arms and the background share, 0 to 255.
    *
-   * Latched, not momentary: the transient that darkens them leaves them dark,
-   * and the next transient to take the same branch lights them again.
+   * Black at rest. The arms' strokes are not additive - they land in the trail
+   * buffer as they are - so black does not mean absent: it carves the arms out
+   * of the glow. A flash takes the level to white, which fades back to black.
    */
-  private waveformDarkened: boolean = false;
+  private groundLevel: number = 0;
 
   /** Timestamp of the last transient that was acted on, in milliseconds. */
   private lastTransientMs: number = 0;
@@ -491,11 +495,10 @@ export class PulsarVisualization extends Canvas2DVisualization {
     if (isTransient && now - this.lastTransientMs >= PulsarVisualization.TRANSIENT_REFRACTORY_MS) {
       this.lastTransientMs = now;
       if (Math.random() < PulsarVisualization.TRANSIENT_PALETTE_JUMP_CHANCE) {
-        // Throw the palette somewhere else entirely and flip the arms between
-        // black and lit. The hue jump is large enough to be a change of colour
+        // Throw the palette somewhere else entirely and flash white. The hue jump is large enough to be a change of colour
         // rather than an accent, so it needs no help from the spin to register.
         this.hueOffset = (this.hueOffset + PulsarVisualization.TRANSIENT_HUE_JUMP) % 360;
-        this.waveformDarkened = !this.waveformDarkened;
+        this.lastFlashMs = now;
       } else {
         // Reverse the spin and accent the hue, as it always did.
         this.spinDirection = -this.spinDirection;
@@ -503,6 +506,7 @@ export class PulsarVisualization extends Canvas2DVisualization {
       }
       this.updateGradientColors();
     }
+    this.groundLevel = this.flashLevelAt(now);
 
     // Copy current trails to temp canvas (reused, not recreated)
     this.copySurface(tempCtx, trailCanvas);
@@ -717,16 +721,26 @@ export class PulsarVisualization extends Canvas2DVisualization {
   /**
    * The colour the mirrored waveforms are drawn in.
    *
-   * The background is filled with this too, so whichever state a transient has
-   * left the arms in, they are the same colour as what sits behind them.
+   * The background is filled with this too, so however far a flash has faded,
+   * the arms are the same colour as what sits behind them.
    *
-   * @returns Black while a transient has them darkened, the lighter cycling
-   *   colour otherwise
+   * @returns Black, or a shade up to white while a flash fades
    */
   private waveformColor(): {r: number; g: number; b: number} {
-    return this.waveformDarkened
-      ? PulsarVisualization.WAVEFORM_DARK
-      : PulsarVisualization.WAVEFORM_LIT;
+    return {r: this.groundLevel, g: this.groundLevel, b: this.groundLevel};
+  }
+
+  /**
+   * Works out how much of the last flash is left.
+   *
+   * @param now - The time, in milliseconds
+   * @returns A grey level, 255 while the flash holds and 0 once it has faded
+   */
+  private flashLevelAt(now: number): number {
+    if (this.lastFlashMs === null) return 0;
+    const fadingMs: number = Math.max(0, now - this.lastFlashMs - PulsarVisualization.FLASH_HOLD_MS);
+    const left: number = Math.max(0, 1 - fadingMs / PulsarVisualization.FLASH_FADE_MS);
+    return Math.round(255 * Math.pow(left, PulsarVisualization.FLASH_FADE_CURVE));
   }
 
   /**

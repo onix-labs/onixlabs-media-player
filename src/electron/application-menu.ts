@@ -28,8 +28,7 @@ const VISUALIZATION_CATEGORIES: ReadonlyArray<{
       {id: 'tunnel', name: 'Plasma'},
       {id: 'infinity', name: 'Infinity'},
       {id: 'neon', name: 'Neon'},
-      {id: 'hawking', name: 'Hawking'},
-      {id: 'onix', name: 'Onix'},
+      {id: 'dot-plane', name: 'Dot Plane'},
     ],
   },
   {
@@ -37,7 +36,7 @@ const VISUALIZATION_CATEGORIES: ReadonlyArray<{
     items: [
       {id: 'water', name: 'Reactor'},
       {id: 'spotlight', name: 'Spotlight'},
-      {id: 'singularity', name: 'Singularity'},
+      {id: 'onix', name: 'Onix'},
     ],
   },
   {
@@ -47,7 +46,10 @@ const VISUALIZATION_CATEGORIES: ReadonlyArray<{
       {id: 'ambience-stretch', name: 'Warp'},
       {id: 'ambience-ripple', name: 'Ripple'},
       {id: 'pulsar', name: 'Pulsar'},
-      {id: 'hallucia', name: 'Hallucia'},
+      {id: 'energy', name: 'Energy'},
+      {id: 'kaleido', name: 'Kaleido'},
+      {id: 'singularity', name: 'Psychedelic 70s'},
+      {id: 'hallucia', name: 'Oil Slick'},
     ],
   },
   {

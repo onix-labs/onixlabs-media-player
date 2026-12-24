@@ -16,8 +16,12 @@
  * - pulsar: Pulsing concentric rings with curved waveforms (nostalgia category)
  * - water: Reactor - concentric tower wrapped in frequency rings (signature category)
  * - spotlight: Spotlight - concentric tower wrapped in counter-spinning rings (signature category)
- * - singularity: Singularity - a split waveform bent like a lens by waves rolling out from the centre (signature category)
- * - hallucia: Hallucia - spectral differential rotation field winding bands into spirals (nostalgia category)
+ * - singularity: Psychedelic 70s - a split waveform bent like a lens by waves rolling out from the centre (nostalgia category).
+ *   It was once called Singularity; the id is kept so saved settings still resolve
+ * - hallucia: Oil Slick - oil on dark water, welling up wherever the sound is loud (nostalgia category).
+ *   It replaced Hallucia, whose id is kept so saved settings still resolve
+ * - dot-plane: a figure drawn into the feedback engine
+ * - energy, kaleido: more of the same (nostalgia category)
  * - ambience-zoom, ambience-stretch, ambience-ripple: Twirl, Warp and Ripple,
  *   the three feedback warps, filed under Nostalgia. Their ids are older than
  *   the category and are kept so saved settings still resolve
@@ -37,17 +41,19 @@ export {InfinityVisualization} from './infinity-visualization';
 export {OnixVisualization} from './onix-visualization';
 export {ModernVisualization} from './modern-visualization';
 export {SpotlightVisualization} from './spotlight-visualization';
-export {SingularityVisualization} from './singularity-visualization';
-export {HalluciaVisualization} from './hallucia-visualization';
+export {Psychedelic70sVisualization} from './psychedelic-70s-visualization';
+export {OilSlickVisualization} from './oil-slick-visualization';
 export {BlankVisualization} from './blank-visualization';
 export {LogoVisualization} from './logo-visualization';
 export {AlbumArtVisualization} from './album-art-visualization';
-export {HawkingVisualization} from './hawking-visualization';
 export {
   AmbienceTwirlVisualization,
   AmbienceWarpVisualization,
 } from './ambience-visualization';
 export {FeedbackVisualization} from './feedback-engine';
+export {KaleidoVisualization} from './kaleido-visualization';
+export {DotPlaneVisualization} from './dot-plane-visualization';
+export {EnergyVisualization} from './energy-visualization';
 export {RippleVisualization, RIPPLE_TYPE, RIPPLE_METADATA} from './ripple-visualization';
 
 import {Visualization, VisualizationConfig} from './visualization';
@@ -61,16 +67,18 @@ import {InfinityVisualization} from './infinity-visualization';
 import {OnixVisualization} from './onix-visualization';
 import {ModernVisualization} from './modern-visualization';
 import {SpotlightVisualization} from './spotlight-visualization';
-import {SingularityVisualization} from './singularity-visualization';
-import {HalluciaVisualization} from './hallucia-visualization';
+import {Psychedelic70sVisualization} from './psychedelic-70s-visualization';
+import {OilSlickVisualization} from './oil-slick-visualization';
 import {BlankVisualization} from './blank-visualization';
 import {LogoVisualization} from './logo-visualization';
 import {AlbumArtVisualization} from './album-art-visualization';
-import {HawkingVisualization} from './hawking-visualization';
 import {
   AmbienceTwirlVisualization,
   AmbienceWarpVisualization,
 } from './ambience-visualization';
+import {KaleidoVisualization} from './kaleido-visualization';
+import {DotPlaneVisualization} from './dot-plane-visualization';
+import {EnergyVisualization} from './energy-visualization';
 import {RippleVisualization, RIPPLE_TYPE, RIPPLE_METADATA} from './ripple-visualization';
 
 /**
@@ -89,9 +97,11 @@ const VISUALIZATION_CONSTRUCTORS: Record<string, new (config: VisualizationConfi
   onix: OnixVisualization,
   modern: ModernVisualization,
   spotlight: SpotlightVisualization,
-  singularity: SingularityVisualization,
-  hallucia: HalluciaVisualization,
-  hawking: HawkingVisualization,
+  singularity: Psychedelic70sVisualization,
+  hallucia: OilSlickVisualization,
+  kaleido: KaleidoVisualization,
+  'dot-plane': DotPlaneVisualization,
+  energy: EnergyVisualization,
   'ambience-zoom': AmbienceTwirlVisualization,
   'ambience-stretch': AmbienceWarpVisualization,
   blank: BlankVisualization,
@@ -112,12 +122,14 @@ export const VISUALIZATION_METADATA: Record<string, {name: string; category: str
   pulsar: {name: 'Pulsar', category: 'Nostalgia'},
   water: {name: 'Reactor', category: 'Signature'},
   infinity: {name: 'Infinity', category: 'Bars & Waves'},
-  onix: {name: 'Onix', category: 'Bars & Waves'},
+  onix: {name: 'Onix', category: 'Signature'},
   modern: {name: 'Modern', category: 'Bars & Waves'},
   spotlight: {name: 'Spotlight', category: 'Signature'},
-  singularity: {name: 'Singularity', category: 'Signature'},
-  hallucia: {name: 'Hallucia', category: 'Nostalgia'},
-  hawking: {name: 'Hawking', category: 'Bars & Waves'},
+  singularity: {name: 'Psychedelic 70s', category: 'Nostalgia'},
+  hallucia: {name: 'Oil Slick', category: 'Nostalgia'},
+  kaleido: {name: 'Kaleido', category: 'Nostalgia'},
+  'dot-plane': {name: 'Dot Plane', category: 'Bars & Waves'},
+  energy: {name: 'Energy', category: 'Nostalgia'},
   'ambience-zoom': {name: 'Twirl', category: 'Nostalgia'},
   'ambience-stretch': {name: 'Warp', category: 'Nostalgia'},
   blank: {name: 'Blank', category: 'Simple'},
@@ -155,24 +167,27 @@ export function createVisualization(type: string, config: VisualizationConfig): 
 }
 
 /** The entries filed under Nostalgia, in the order they are listed. */
-const NOSTALGIA_TYPES: readonly string[] =
-  ['ambience-zoom', 'ambience-stretch', RIPPLE_TYPE, 'pulsar', 'hallucia'];
+const NOSTALGIA_TYPES: readonly string[] = [
+  'ambience-zoom', 'ambience-stretch', RIPPLE_TYPE, 'pulsar', 'energy', 'kaleido',
+  'singularity', 'hallucia',
+];
 
 /**
  * Array of all available visualization types, sorted by category.
  * Used for cycling through visualizations with next/previous.
  *
  * Categories (in order):
- * - Bars & Waves: bars, waveform, modern, tunnel, infinity, neon, hawking, onix
- * - Signature: water (Reactor), spotlight, singularity
- * - Nostalgia: twirl, warp, ripple, pulsar, hallucia
+ * - Bars & Waves: bars, waveform, modern, tunnel, infinity, neon, dot-plane
+ * - Signature: water (Reactor), spotlight, onix
+ * - Nostalgia: twirl, warp, ripple, pulsar, energy, kaleido,
+ *   singularity (Psychedelic 70s), hallucia (Oil Slick)
  * - Simple: blank, logo, album-art
  */
 export const VISUALIZATION_TYPES: string[] = [
   // Bars & Waves
-  'bars', 'waveform', 'modern', 'tunnel', 'infinity', 'neon', 'hawking', 'onix',
+  'bars', 'waveform', 'modern', 'tunnel', 'infinity', 'neon', 'dot-plane',
   // Signature
-  'water', 'spotlight', 'singularity',
+  'water', 'spotlight', 'onix',
   // Nostalgia
   ...NOSTALGIA_TYPES,
   // Simple

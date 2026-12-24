@@ -459,13 +459,13 @@ describe('PulsarVisualization', (): void => {
       frame();
 
       const [halo, core, hot]: RecordedCall[] = surfaces().trail.callsTo('stroke');
-      expect(halo.state.strokeStyle).toBe('rgba(255, 255, 255, 0.22)');
+      expect(halo.state.strokeStyle).toBe('rgba(0, 0, 0, 0.22)');
       expect(halo.state.lineWidth).toBe(6);
       expect(halo.state.shadowBlur).toBe(18);
-      expect(core.state.strokeStyle).toBe('rgba(255, 255, 255, 1)');
+      expect(core.state.strokeStyle).toBe('rgba(0, 0, 0, 1)');
       expect(core.state.lineWidth).toBe(1);
       expect(core.state.shadowBlur).toBeCloseTo(8.1, 10);
-      expect(hot.state.strokeStyle).toBe('rgba(255, 255, 255, 0.55)');
+      expect(hot.state.strokeStyle).toBe('rgba(20, 20, 20, 0.55)');
       expect(hot.state.shadowBlur).toBe(0);
     });
 
@@ -514,8 +514,8 @@ describe('PulsarVisualization', (): void => {
 
       const strokes: RecordedCall[] = surfaces().main.callsTo('stroke');
       expect(strokes).toHaveLength(PATHS * 2);
-      expect(strokes[0].state.strokeStyle).toBe('rgba(255, 255, 255, 1)');
-      expect(strokes[1].state.strokeStyle).toBe('rgba(255, 255, 255, 0.55)');
+      expect(strokes[0].state.strokeStyle).toBe('rgba(0, 0, 0, 1)');
+      expect(strokes[1].state.strokeStyle).toBe('rgba(20, 20, 20, 0.55)');
     });
 
     it('leaves the halo to the trail when overlaying', (): void => {
@@ -578,7 +578,7 @@ describe('PulsarVisualization', (): void => {
       expect(added.state.globalAlpha).toBe(0.5);
     });
 
-    it('slides a white background underneath everything else', (): void => {
+    it('slides a black background underneath everything else', (): void => {
       viz.setPlaying(true);
 
       frame();
@@ -586,7 +586,7 @@ describe('PulsarVisualization', (): void => {
       const fill: RecordedCall | undefined = surfaces().main.callsTo('fillRect').at(-1);
       expect(fill?.args).toEqual([0, 0, WIDTH, HEIGHT]);
       expect(fill?.state.globalCompositeOperation).toBe('destination-over');
-      expect(fill?.state.fillStyle).toBe('rgb(255, 255, 255)');
+      expect(fill?.state.fillStyle).toBe('rgb(0, 0, 0)');
     });
   });
 
@@ -720,10 +720,10 @@ describe('PulsarVisualization', (): void => {
       expect(after).not.toBe(before);
     });
 
-    it('keeps the arms lit when it reverses the spin', (): void => {
+    it('stays black when it reverses the spin', (): void => {
       hit();
 
-      expect(background()).toBe('rgb(255, 255, 255)');
+      expect(background()).toBe('rgb(0, 0, 0)');
     });
 
     describe('when the palette roll comes up', (): void => {
@@ -737,17 +737,12 @@ describe('PulsarVisualization', (): void => {
         expect(ringSpin()).toBe(1);
       });
 
-      it('darkens the arms', (): void => {
+      it('flashes the arms and the background white', (): void => {
         hit();
 
         const armCore: RecordedCall = surfaces().trail.callsTo('stroke').at(-(PATHS * LAYERS) + 1) as RecordedCall;
-        expect(armCore.state.strokeStyle).toBe('rgba(0, 0, 0, 1)');
-      });
-
-      it('turns the background black to match the arms', (): void => {
-        hit();
-
-        expect(background()).toBe('rgb(0, 0, 0)');
+        expect(armCore.state.strokeStyle).toBe('rgba(255, 255, 255, 1)');
+        expect(background()).toBe('rgb(255, 255, 255)');
       });
 
       it('throws the centre circle to a different colour', (): void => {
@@ -757,19 +752,44 @@ describe('PulsarVisualization', (): void => {
         expect(after).not.toBe(before);
       });
 
-      it('keeps the arms dark until the next palette jump', (): void => {
+      it('holds the white for two seconds before it starts to fade', (): void => {
         hit();
+        for (let step: number = 0; step < 20; step++) {
+          frame(100);
+          expect(background()).toBe('rgb(255, 255, 255)');
+        }
 
-        frames(5, 1000);
-
-        expect(background()).toBe('rgb(0, 0, 0)');
+        frame(100);
+        expect(background()).not.toBe('rgb(255, 255, 255)');
       });
 
-      it('lights the arms again on the next palette jump', (): void => {
+      it('fades the white to black within three seconds of the hold, never brightening on the way', (): void => {
         hit();
+        frame(2000);
+        const levels: number[] = [];
+        for (let step: number = 0; step < 30; step++) {
+          frame(100);
+          levels.push(Number(/\d+/.exec(String(background()))?.[0]));
+        }
+
+        expect(levels[0]).toBeGreaterThan(200);
+        for (let step: number = 1; step < levels.length; step++) expect(levels[step]).toBeLessThanOrEqual(levels[step - 1]);
+        expect(levels.at(-1)).toBe(0);
+      });
+
+      it('fades by elapsed time however many frames are drawn', (): void => {
+        hit();
+        frame(3500);
+
+        expect(background()).toBe('rgb(64, 64, 64)');
+      });
+
+      it('stays black until the next palette jump, which flashes again', (): void => {
+        hit();
+        frames(6, 1000);
+        expect(background()).toBe('rgb(0, 0, 0)');
 
         hit(REFRACTORY_MS);
-
         expect(background()).toBe('rgb(255, 255, 255)');
       });
     });
@@ -811,7 +831,7 @@ describe('PulsarVisualization', (): void => {
       const armCores: unknown[] = surfaces().trail.callsTo('stroke')
         .filter((_call: RecordedCall, index: number): boolean => index % (PATHS * LAYERS) === 1)
         .map((call: RecordedCall): unknown => call.state.strokeStyle);
-      expect(new Set<unknown>(armCores)).toEqual(new Set<unknown>(['rgba(255, 255, 255, 1)']));
+      expect(new Set<unknown>(armCores)).toEqual(new Set<unknown>(['rgba(0, 0, 0, 1)']));
     });
   });
 

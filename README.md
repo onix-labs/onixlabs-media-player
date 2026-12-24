@@ -16,7 +16,7 @@ A beautiful, feature-rich media player for macOS, Windows, and Linux.
 
 Play your music with stunning real-time visualizations. ONIXPlayer supports MP3, FLAC, WAV, OGG, M4A, AAC, and WMA formats out of the box, with a built-in equalizer (Flat, Rock, Pop, Jazz, Bass Boost, Vocal, Treble Boost presets).
 
-**17 Real-Time Visualizations**, grouped as they appear in the menu:
+**21 Real-Time Visualizations**, grouped as they appear in the menu:
 
 **Bars & Waves:**
 
@@ -32,9 +32,7 @@ Play your music with stunning real-time visualizations. ONIXPlayer supports MP3,
 
 * **Neon** — Two counter-rotating crosses whose cyan/magenta colours swap on intersection
 
-* **Hawking** — Spiked circular waveforms shedding particles outward from the ring
-
-* **Onix** — A pulsating ONIXLabs-gradient circle with a bass-reactive white core
+* **Dot Plane** — A tilted field of dots pushed up by the spectrum, which fall and bounce away into the distance in turning colours
 
 **Signature:**
 
@@ -42,7 +40,7 @@ Play your music with stunning real-time visualizations. ONIXPlayer supports MP3,
 
 * **Spotlight** — The Reactor tower and frequency rings arranged as a counter-spinning ambient scene
 
-* **Singularity** — Reactor's split waveform, turned through the centre and spreading up and down as it bleeds away, cooling from near-white through the palette like phosphor afterglow; overlapping waves roll out from the centre and bend the picture like lenses, each sized by the kick drum as it leaves, so it never sits still; the bass makes the whole screen glow, and bass hits jump the palette, sometimes at once and sometimes in a quick sweep
+* **Onix** — The ONIXLabs orb: a white disc that swells with the bass, inside three rings in the brand colours, one each for bass, middle and treble, where glassy slices, wide and short for bass, narrow and tall for treble, shoot out as their pitch is struck and bleed away, while the sound streams off it in a swirl, which now and then a beat blasts outward
 
 **Nostalgia:**
 
@@ -50,11 +48,17 @@ Play your music with stunning real-time visualizations. ONIXPlayer supports MP3,
 
 * **Warp** — Cubic radial distortion, holding the middle still while the rim shears away
 
-* **Ripple** — The radius folded into bands that stand as concentric rings while content drifts out through them
+* **Ripple** — The sound wave running down a stack of growing rings, in colours that drift and jump on the beat
 
-* **Pulsar** — Mirrored curved waveforms wrapping a pulsing central circle; bass hits either reverse the spin or jump the palette and invert the waveforms
+* **Pulsar** — Mirrored curved waveforms wrapping a pulsing central circle; bass hits either reverse the spin or jump the palette with a flash of white that fades back to black
 
-* **Hallucia** — Spectral differential rotation, winding bands into spiral filaments
+* **Energy** — A beating ring and a jagged bolt drawn out in a twisting stretch, in turning colours, with some beats flashing white
+
+* **Kaleido** — A six-armed figure bent by the spectrum, taking a new random shape on every beat, in turning colours
+
+* **Psychedelic 70s** — Reactor's split waveform, turned through the centre and spreading up and down as it bleeds away, cooling from near-white through the palette like phosphor afterglow; overlapping waves roll out from the centre and bend the picture like lenses, each sized by the kick drum as it leaves, so it never sits still; the bass makes the whole screen glow, and bass hits jump the palette, sometimes at once and sometimes in a quick sweep
+
+* **Oil Slick** — Shimmering oil on dark water, welling up in its own place for each part of the sound; beats land like drops and stir the currents
 
 **Simple:**
 

@@ -1,5 +1,5 @@
 /**
- * @fileoverview Test fakes shared by the Onix, Hallucia, Hawking, Ambience,
+ * @fileoverview Test fakes shared by the Onix, Oil Slick, Ambience,
  * Neon and Album Art visualization specs.
  *
  * jsdom implements neither a canvas rendering context nor Web Audio, so the
@@ -233,6 +233,9 @@ const GL_CONSTANTS: Readonly<Record<string, number>> = {
   TEXTURE_2D: 0x0DE1,
   TEXTURE0: 0x84C0,
   TEXTURE1: 0x84C1,
+  TEXTURE2: 0x84C2,
+  TEXTURE3: 0x84C3,
+  REPEAT: 0x2901,
   TEXTURE_MIN_FILTER: 0x2801,
   TEXTURE_MAG_FILTER: 0x2800,
   TEXTURE_WRAP_S: 0x2802,
@@ -546,7 +549,7 @@ export function spike(at: number, value: number = BYTE_MAX, rest: number = 0): A
  * frame reads.
  */
 export class FakeAnalyser {
-  /** Fill applied by getByteFrequencyData. */
+  /** Fill applied by getByteFrequencyData, which stops at 255 as a real node does. In decibels it does not stop. */
   public spectrum: AnalyserFill = SILENT_SPECTRUM;
 
   /** Fill applied by getByteTimeDomainData. */
@@ -571,7 +574,15 @@ export class FakeAnalyser {
 
   public getByteFrequencyData(target: Uint8Array): void {
     this.spectrumReads.push(target.length);
-    for (let i: number = 0; i < target.length; i++) target[i] = this.spectrum(i, target.length);
+    for (let i: number = 0; i < target.length; i++) target[i] = Math.min(255, this.spectrum(i, target.length));
+  }
+
+  /** Reads the same spectrum in decibels, over the analyser's default range. */
+  public getFloatFrequencyData(target: Float32Array): void {
+    for (let i: number = 0; i < target.length; i++) {
+      const level: number = this.spectrum(i, target.length);
+      target[i] = level === 0 ? -Infinity : level / 255 * 70 - 100;
+    }
   }
 
   public getByteTimeDomainData(target: Uint8Array): void {

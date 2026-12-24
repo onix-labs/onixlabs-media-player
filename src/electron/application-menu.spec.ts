@@ -342,7 +342,7 @@ describe('application-menu', (): void => {
       expect(wavesCategory).toBeDefined();
 
       const wavesItems: Record<string, unknown>[] = getSubmenu(wavesCategory!);
-      const expectedNames: readonly string[] = ['Analyzer', 'Classic', 'Modern', 'Plasma', 'Infinity', 'Neon', 'Hawking', 'Onix'];
+      const expectedNames: readonly string[] = ['Analyzer', 'Classic', 'Modern', 'Plasma', 'Infinity', 'Neon', 'Dot Plane'];
 
       for (const name of expectedNames) {
         const item: Record<string, unknown> | undefined = findSubmenuItem(wavesItems, name);
@@ -364,7 +364,7 @@ describe('application-menu', (): void => {
       expect(signatureCategory).toBeDefined();
 
       const signatureItems: Record<string, unknown>[] = getSubmenu(signatureCategory!);
-      const expectedNames: readonly string[] = ['Reactor', 'Spotlight', 'Singularity'];
+      const expectedNames: readonly string[] = ['Reactor', 'Spotlight', 'Onix'];
 
       for (const name of expectedNames) {
         const item: Record<string, unknown> | undefined = findSubmenuItem(signatureItems, name);
@@ -386,7 +386,7 @@ describe('application-menu', (): void => {
       expect(nostalgiaCategory).toBeDefined();
 
       const nostalgiaItems: Record<string, unknown>[] = getSubmenu(nostalgiaCategory!);
-      const expectedNames: readonly string[] = ['Twirl', 'Warp', 'Ripple', 'Pulsar', 'Hallucia'];
+      const expectedNames: readonly string[] = ['Twirl', 'Warp', 'Ripple', 'Pulsar', 'Energy', 'Kaleido', 'Psychedelic 70s', 'Oil Slick'];
 
       for (const name of expectedNames) {
         const item: Record<string, unknown> | undefined = findSubmenuItem(nostalgiaItems, name);
@@ -685,7 +685,8 @@ describe('application-menu', (): void => {
 
     it.each([
       {path: ['Signature', 'Reactor'], id: 'water'},
-      {path: ['Signature', 'Singularity'], id: 'singularity'},
+      {path: ['Nostalgia', 'Psychedelic 70s'], id: 'singularity'},
+      {path: ['Nostalgia', 'Oil Slick'], id: 'hallucia'},
       {path: ['Nostalgia', 'Twirl'], id: 'ambience-zoom'},
       {path: ['Simple', 'Album Art'], id: 'album-art'},
     ])('Visualizations > $path selects the $id visualization', ({path, id}: {path: string[]; id: string}): void => {

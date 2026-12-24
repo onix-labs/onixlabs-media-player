@@ -1,5 +1,5 @@
 /**
- * @fileoverview Singularity visualization (Signature / Singularity).
+ * @fileoverview Psychedelic 70s visualization (Nostalgia / Psychedelic 70s).
  *
  * A split waveform bleeding away, bent by waves rolling out from the centre:
  *
@@ -41,7 +41,7 @@
  * screen recolours at once, and sometimes the new colour sweeps in over a
  * fraction of a second.
  *
- * @module app/components/audio/audio-outlet/visualizations/singularity-visualization
+ * @module app/components/audio/audio-outlet/visualizations/psychedelic-70s-visualization
  */
 
 import {Canvas2DVisualization, OffscreenCanvasPair, VisualizationConfig} from './visualization';
@@ -85,6 +85,10 @@ void main() {
  * (radius and strength in uRings, in cells), so the slope is summed exactly
  * from the waves themselves; a free slot has no strength and adds nothing.
  *
+ * The spot is then drawn in toward the centre, which enlarges the scene to fill
+ * more of the screen. The waves are left at their own size and speed, as they
+ * are measured on the screen rather than in the scene.
+ *
  * The light is read from the half-width scene: as it is on the left, and
  * turned through the centre on the right. The scene is white drawn over
  * transparency, so its light is its opacity; the browser hands the colour
@@ -104,6 +108,7 @@ uniform vec2 uRings[${MAX_RINGS}];
 uniform float uCell;
 uniform float uRingWidth;
 uniform float uLens;
+uniform float uZoom;
 uniform float uCentreMagnify;
 uniform float uEdgeMagnify;
 uniform float uGain;
@@ -129,7 +134,8 @@ void main() {
   float magnify = uEdgeMagnify + (uCentreMagnify - uEdgeMagnify) * across * across;
   vec2 source = vPixel + outward * slope * uLens * magnify * uCell;
   float seam = 0.5 * (1.0 - smoothstep(0.0, uSeam, abs(source.x - centre.x)));
-  float light = mix(lightAt(source), lightAt(vec2(uCanvas.x - source.x, source.y)), seam);
+  vec2 spot = centre + (source - centre) / uZoom;
+  float light = mix(lightAt(spot), lightAt(vec2(uCanvas.x - spot.x, spot.y)), seam);
   light = min(1.0, light * uGain + uGlow);
   float rampStep = floor(light * 255.0);
   gl_FragColor = vec4(texture2D(uRamp, vec2((rampStep + 0.5) / 256.0, 0.5)).rgb, 1.0);
@@ -138,15 +144,15 @@ void main() {
 
 /** The uniforms the screen program reads. */
 const SCREEN_UNIFORMS: readonly string[] = [
-  'uCanvas', 'uLight', 'uRamp', 'uRings', 'uCell', 'uRingWidth', 'uLens',
+  'uCanvas', 'uLight', 'uRamp', 'uRings', 'uCell', 'uRingWidth', 'uLens', 'uZoom',
   'uCentreMagnify', 'uEdgeMagnify', 'uGain', 'uGlow', 'uSeam',
 ];
 
 /**
- * Singularity visualization: a mirrored waveform bleeding away, bent like a lens
+ * Psychedelic 70s visualization: a mirrored waveform bleeding away, bent like a lens
  * by waves rolling out from the centre.
  */
-export class SingularityVisualization extends Canvas2DVisualization {
+export class Psychedelic70sVisualization extends Canvas2DVisualization {
   // --- Cells and lenses ----------------------------------------------------
 
   /** Size of the cell the waves are measured in, in canvas pixels. */
@@ -169,6 +175,13 @@ export class SingularityVisualization extends Canvas2DVisualization {
    * moves the light about seven cells down the middle of the screen.
    */
   private static readonly LENS_STRENGTH: number = 60;
+
+  /**
+   * How far the screen is zoomed in on the centre of the scene (1 = not at all),
+   * so the waveform fills more of the height. The scene's outer edges fall
+   * off-screen.
+   */
+  private static readonly ZOOM: number = 1.8;
 
   // --- Afterglow colour ramp ------------------------------------------------
 
@@ -374,8 +387,8 @@ export class SingularityVisualization extends Canvas2DVisualization {
   /** Per-frame progress of a sweeping hue change (0.15 = about seven frames). */
   private static readonly HUE_SWEEP_RATE: number = 0.15;
 
-  public readonly name: string = 'Singularity';
-  public readonly category: string = 'Signature';
+  public readonly name: string = 'Psychedelic 70s';
+  public readonly category: string = 'Nostalgia';
 
   /** Bent at the display's own resolution, so the lenses stay smooth; the scene is soft by design. */
   public override readonly rendersAtNativeResolution: boolean = true;
@@ -389,7 +402,7 @@ export class SingularityVisualization extends Canvas2DVisualization {
   private freqArray: Uint8Array<ArrayBuffer>;
 
   /** Hue the scene is heading for (degrees). */
-  private hue: number = SingularityVisualization.START_HUE;
+  private hue: number = Psychedelic70sVisualization.START_HUE;
 
   /** Hue a sweeping change started from (degrees). */
   private sweepFromHue: number = 0;
@@ -401,7 +414,7 @@ export class SingularityVisualization extends Canvas2DVisualization {
   private cachedHue: number = -1;
 
   /** The afterglow colour ramp: RGB for each byte of light, unlit to near-white. */
-  private readonly ramp: Uint8Array = new Uint8Array(SingularityVisualization.RAMP_STEPS * 3);
+  private readonly ramp: Uint8Array = new Uint8Array(Psychedelic70sVisualization.RAMP_STEPS * 3);
 
   /** Whether the ramp has changed since it was last handed to the graphics card. */
   private rampDirty: boolean = true;
@@ -419,7 +432,7 @@ export class SingularityVisualization extends Canvas2DVisualization {
   private kickAverage: number = 0;
 
   /** How far the last ripple must travel before a quieter one follows it, in cells. */
-  private fillSpacing: number = SingularityVisualization.RING_FILL_SPACING_MIN;
+  private fillSpacing: number = Psychedelic70sVisualization.RING_FILL_SPACING_MIN;
 
   /** The bass glow, following the bass level (0-1). */
   private glowLevel: number = 0;
@@ -473,7 +486,7 @@ export class SingularityVisualization extends Canvas2DVisualization {
     super(config);
     this.dataArray = new Uint8Array(this.analyser.fftSize) as Uint8Array<ArrayBuffer>;
     this.freqArray = new Uint8Array(this.analyser.frequencyBinCount) as Uint8Array<ArrayBuffer>;
-    this.points = SingularityVisualization.allocatePoints(SingularityVisualization.HALF_SAMPLES);
+    this.points = Psychedelic70sVisualization.allocatePoints(Psychedelic70sVisualization.HALF_SAMPLES);
 
     this.glCanvas = document.createElement('canvas');
     const gl: WebGLRenderingContext | null = this.glCanvas.getContext('webgl', {alpha: false, antialias: false});
@@ -502,12 +515,13 @@ export class SingularityVisualization extends Canvas2DVisualization {
     const u: Record<string, WebGLUniformLocation | null> = this.uniforms;
     gl.uniform1i(u['uLight'], 0);
     gl.uniform1i(u['uRamp'], 1);
-    gl.uniform1f(u['uCell'], SingularityVisualization.CELL_SIZE);
-    gl.uniform1f(u['uRingWidth'], SingularityVisualization.RING_WIDTH);
-    gl.uniform1f(u['uLens'], SingularityVisualization.LENS_STRENGTH);
-    gl.uniform1f(u['uCentreMagnify'], SingularityVisualization.CENTRE_MAGNIFY);
-    gl.uniform1f(u['uEdgeMagnify'], SingularityVisualization.EDGE_MAGNIFY);
-    gl.uniform1f(u['uGain'], SingularityVisualization.LIGHT_GAIN);
+    gl.uniform1f(u['uCell'], Psychedelic70sVisualization.CELL_SIZE);
+    gl.uniform1f(u['uRingWidth'], Psychedelic70sVisualization.RING_WIDTH);
+    gl.uniform1f(u['uLens'], Psychedelic70sVisualization.LENS_STRENGTH);
+    gl.uniform1f(u['uZoom'], Psychedelic70sVisualization.ZOOM);
+    gl.uniform1f(u['uCentreMagnify'], Psychedelic70sVisualization.CENTRE_MAGNIFY);
+    gl.uniform1f(u['uEdgeMagnify'], Psychedelic70sVisualization.EDGE_MAGNIFY);
+    gl.uniform1f(u['uGain'], Psychedelic70sVisualization.LIGHT_GAIN);
   }
 
   public override draw(): void {
@@ -524,11 +538,11 @@ export class SingularityVisualization extends Canvas2DVisualization {
 
     // Advance time-based state. A bass hit may start a ring and jump the hue.
     this.updateAudio();
-    this.hue = (this.hue + SingularityVisualization.HUE_CYCLE_SPEED) % 360;
-    this.sweepFromHue = (this.sweepFromHue + SingularityVisualization.HUE_CYCLE_SPEED) % 360;
-    if (this.sweep < 1) this.sweep = Math.min(1, this.sweep + SingularityVisualization.HUE_SWEEP_RATE);
+    this.hue = (this.hue + Psychedelic70sVisualization.HUE_CYCLE_SPEED) % 360;
+    this.sweepFromHue = (this.sweepFromHue + Psychedelic70sVisualization.HUE_CYCLE_SPEED) % 360;
+    if (this.sweep < 1) this.sweep = Math.min(1, this.sweep + Psychedelic70sVisualization.HUE_SWEEP_RATE);
     this.updateColors();
-    this.ripplePhase += SingularityVisualization.RIPPLE_SPEED;
+    this.ripplePhase += Psychedelic70sVisualization.RIPPLE_SPEED;
     this.advanceRings();
 
     this.analyser.getByteTimeDomainData(this.dataArray);
@@ -582,7 +596,7 @@ export class SingularityVisualization extends Canvas2DVisualization {
     // and is drawn into in canvas coordinates through a transform.
     const halfWidth: number = width / 2;
     const scene: {width: number; height: number} =
-      this.getSurfaceSize(Math.ceil(halfWidth), height, SingularityVisualization.HALF_PIXEL_BUDGET);
+      this.getSurfaceSize(Math.ceil(halfWidth), height, Psychedelic70sVisualization.HALF_PIXEL_BUDGET);
     if (this.sceneCanvas.width !== scene.width || this.sceneCanvas.height !== scene.height) {
       this.sceneCanvas.width = scene.width;
       this.sceneCanvas.height = scene.height;
@@ -594,9 +608,9 @@ export class SingularityVisualization extends Canvas2DVisualization {
     const gl: WebGLRenderingContext = this.gl;
     gl.viewport(0, 0, width, height);
     gl.uniform2f(this.uniforms['uCanvas'], width, height);
-    gl.uniform1f(this.uniforms['uSeam'], width * SingularityVisualization.SEAM_BLEND_FRACTION);
+    gl.uniform1f(this.uniforms['uSeam'], width * Psychedelic70sVisualization.SEAM_BLEND_FRACTION);
 
-    this.maxDistance = Math.hypot(width / 2, height / 2) / SingularityVisualization.CELL_SIZE;
+    this.maxDistance = Math.hypot(width / 2, height / 2) / Psychedelic70sVisualization.CELL_SIZE;
     this.seedRings();
     this.ctx.clearRect(0, 0, width, height);
   }
@@ -613,7 +627,7 @@ export class SingularityVisualization extends Canvas2DVisualization {
 
     if (this.rampDirty) {
       gl.activeTexture(gl.TEXTURE1);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, SingularityVisualization.RAMP_STEPS, 1, 0, gl.RGB, gl.UNSIGNED_BYTE, this.ramp);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, Psychedelic70sVisualization.RAMP_STEPS, 1, 0, gl.RGB, gl.UNSIGNED_BYTE, this.ramp);
       gl.activeTexture(gl.TEXTURE0);
       this.rampDirty = false;
     }
@@ -621,7 +635,7 @@ export class SingularityVisualization extends Canvas2DVisualization {
 
     this.fillRingUniform();
     gl.uniform2fv(this.uniforms['uRings'], this.ringUniform);
-    gl.uniform1f(this.uniforms['uGlow'], SingularityVisualization.GLOW_AMOUNT * this.glowLevel * this.glowLevel);
+    gl.uniform1f(this.uniforms['uGlow'], Psychedelic70sVisualization.GLOW_AMOUNT * this.glowLevel * this.glowLevel);
 
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
@@ -632,7 +646,7 @@ export class SingularityVisualization extends Canvas2DVisualization {
    * has no strength.
    */
   private fillRingUniform(): void {
-    const width: number = SingularityVisualization.RING_WIDTH;
+    const width: number = Psychedelic70sVisualization.RING_WIDTH;
     for (let r: number = 0; r < MAX_RINGS; r++) {
       const radius: number = this.rings[r];
       const easeIn: number = radius < width ? Math.max(0, radius) / width : 1;
@@ -643,7 +657,7 @@ export class SingularityVisualization extends Canvas2DVisualization {
 
   /** How far out a ripple travels before it is dropped, in cells. */
   private ringLimit(): number {
-    return this.maxDistance + SingularityVisualization.RING_TAIL * SingularityVisualization.RING_WIDTH;
+    return this.maxDistance + Psychedelic70sVisualization.RING_TAIL * Psychedelic70sVisualization.RING_WIDTH;
   }
 
   /**
@@ -656,7 +670,7 @@ export class SingularityVisualization extends Canvas2DVisualization {
     let radius: number = 0;
     for (let r: number = 0; r < MAX_RINGS && radius <= limit; r++) {
       this.rings[r] = radius;
-      this.ringStrengths[r] = SingularityVisualization.RING_MIN_STRENGTH;
+      this.ringStrengths[r] = Psychedelic70sVisualization.RING_MIN_STRENGTH;
       this.ringSpeeds[r] = this.pickRingSpeed();
       const gap: number = this.pickFillSpacing();
       // The gap behind the innermost is the one the next quiet ripple waits for.
@@ -667,19 +681,19 @@ export class SingularityVisualization extends Canvas2DVisualization {
 
   /** A random speed, as a multiple of the usual one, between RING_SPEED_MIN and RING_SPEED_MAX. */
   private pickRingSpeed(): number {
-    const range: number = SingularityVisualization.RING_SPEED_MAX - SingularityVisualization.RING_SPEED_MIN;
-    return SingularityVisualization.RING_SPEED_MIN + Math.random() * range;
+    const range: number = Psychedelic70sVisualization.RING_SPEED_MAX - Psychedelic70sVisualization.RING_SPEED_MIN;
+    return Psychedelic70sVisualization.RING_SPEED_MIN + Math.random() * range;
   }
 
   /** A random gap, in cells, between RING_FILL_SPACING_MIN and RING_FILL_SPACING_MAX. */
   private pickFillSpacing(): number {
-    const range: number = SingularityVisualization.RING_FILL_SPACING_MAX - SingularityVisualization.RING_FILL_SPACING_MIN;
-    return SingularityVisualization.RING_FILL_SPACING_MIN + Math.random() * range;
+    const range: number = Psychedelic70sVisualization.RING_FILL_SPACING_MAX - Psychedelic70sVisualization.RING_FILL_SPACING_MIN;
+    return Psychedelic70sVisualization.RING_FILL_SPACING_MIN + Math.random() * range;
   }
 
   /** Moves every ripple outward, freeing the slots of those past the corners. */
   private advanceRings(): void {
-    const speed: number = this.maxDistance / SingularityVisualization.RING_FRAMES;
+    const speed: number = this.maxDistance / Psychedelic70sVisualization.RING_FRAMES;
     const limit: number = this.ringLimit();
     for (let r: number = 0; r < MAX_RINGS; r++) {
       if (this.rings[r] < 0) continue;
@@ -708,8 +722,8 @@ export class SingularityVisualization extends Canvas2DVisualization {
       if (this.rings[r] > this.rings[slot]) slot = r;
     }
     this.rings[slot] = 0;
-    this.ringStrengths[slot] = SingularityVisualization.RING_MIN_STRENGTH
-      + (1 - SingularityVisualization.RING_MIN_STRENGTH) * this.kickEnvelope;
+    this.ringStrengths[slot] = Psychedelic70sVisualization.RING_MIN_STRENGTH
+      + (1 - Psychedelic70sVisualization.RING_MIN_STRENGTH) * this.kickEnvelope;
     this.ringSpeeds[slot] = this.pickRingSpeed();
   }
 
@@ -819,9 +833,9 @@ export class SingularityVisualization extends Canvas2DVisualization {
   ): void {
     const width: number = scene.width;
     const height: number = scene.height;
-    const columns: number = SingularityVisualization.BLEED_COLUMNS;
+    const columns: number = Psychedelic70sVisualization.BLEED_COLUMNS;
     const columnWidth: number = width / columns;
-    const stretch: number = SingularityVisualization.BLEED_STRETCH;
+    const stretch: number = Psychedelic70sVisualization.BLEED_STRETCH;
 
     this.copySurface(scratchCtx, scene);
 
@@ -829,14 +843,14 @@ export class SingularityVisualization extends Canvas2DVisualization {
     sceneCtx.save();
     sceneCtx.setTransform(1, 0, 0, 1, 0, 0);
     sceneCtx.clearRect(0, 0, width, height);
-    sceneCtx.filter = `blur(${SingularityVisualization.TRAIL_BLUR}px)`;
+    sceneCtx.filter = `blur(${Psychedelic70sVisualization.TRAIL_BLUR}px)`;
     for (let c: number = 0; c < columns; c++) {
       const sourceX: number = c * columnWidth;
       // 0 at the centre (the right edge), 1 at the outer edge.
       const reach: number = (width - sourceX - columnWidth / 2) / width;
-      const spread: number = height * SingularityVisualization.BLEED_SPREAD * reach;
-      const ripple: number = Math.sin(this.ripplePhase + c * SingularityVisualization.RIPPLE_STEP)
-        * height * SingularityVisualization.BLEED_RIPPLE * reach;
+      const spread: number = height * Psychedelic70sVisualization.BLEED_SPREAD * reach;
+      const ripple: number = Math.sin(this.ripplePhase + c * Psychedelic70sVisualization.RIPPLE_STEP)
+        * height * Psychedelic70sVisualization.BLEED_RIPPLE * reach;
       const targetX: number = width + (sourceX - width) * stretch;
       sceneCtx.drawImage(
         scratch,
@@ -855,9 +869,9 @@ export class SingularityVisualization extends Canvas2DVisualization {
     ctx.save();
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    this.strokeWave(ctx, SingularityVisualization.COLOR_GLOW, height * SingularityVisualization.GLOW_WIDTH_FRACTION);
-    this.strokeWave(ctx, SingularityVisualization.COLOR_MAIN, height * SingularityVisualization.MAIN_WIDTH_FRACTION);
-    this.strokeWave(ctx, SingularityVisualization.COLOR_HIGHLIGHT, height * SingularityVisualization.HIGHLIGHT_WIDTH_FRACTION);
+    this.strokeWave(ctx, Psychedelic70sVisualization.COLOR_GLOW, height * Psychedelic70sVisualization.GLOW_WIDTH_FRACTION);
+    this.strokeWave(ctx, Psychedelic70sVisualization.COLOR_MAIN, height * Psychedelic70sVisualization.MAIN_WIDTH_FRACTION);
+    this.strokeWave(ctx, Psychedelic70sVisualization.COLOR_HIGHLIGHT, height * Psychedelic70sVisualization.HIGHLIGHT_WIDTH_FRACTION);
     ctx.restore();
   }
 
@@ -872,10 +886,10 @@ export class SingularityVisualization extends Canvas2DVisualization {
   /** Fills points from the first half of the time-domain buffer, edge to centre. */
   private calculatePoints(): void {
     const data: Uint8Array<ArrayBuffer> = this.dataArray;
-    const samples: number = SingularityVisualization.HALF_SAMPLES;
+    const samples: number = Psychedelic70sVisualization.HALF_SAMPLES;
     const centreX: number = this.width / 2;
     const centreY: number = this.height / 2;
-    const amplitude: number = this.height * SingularityVisualization.AMP_FRACTION;
+    const amplitude: number = this.height * Psychedelic70sVisualization.AMP_FRACTION;
     const sampleStep: number = (data.length / 2) / samples;
 
     for (let i: number = 0; i < samples; i++) {
@@ -908,38 +922,38 @@ export class SingularityVisualization extends Canvas2DVisualization {
     this.analyser.getByteFrequencyData(this.freqArray);
 
     const binCount: number = this.freqArray.length;
-    const bassBins: number = Math.max(1, (binCount * SingularityVisualization.BASS_BIN_FRACTION) | 0);
+    const bassBins: number = Math.max(1, (binCount * Psychedelic70sVisualization.BASS_BIN_FRACTION) | 0);
     let sum: number = 0;
     for (let b: number = 0; b < bassBins; b++) sum += this.freqArray[b];
     const bassLevel: number = sum / bassBins / 255;
 
-    const follow: number = bassLevel > this.glowLevel ? SingularityVisualization.GLOW_ATTACK : SingularityVisualization.GLOW_RELEASE;
+    const follow: number = bassLevel > this.glowLevel ? Psychedelic70sVisualization.GLOW_ATTACK : Psychedelic70sVisualization.GLOW_RELEASE;
     this.glowLevel += (bassLevel - this.glowLevel) * follow;
 
     const kickLevel: number = this.kickLevel();
     this.kickEnvelope = kickLevel > this.kickEnvelope
       ? kickLevel
-      : this.kickEnvelope + (kickLevel - this.kickEnvelope) * SingularityVisualization.KICK_RELEASE;
+      : this.kickEnvelope + (kickLevel - this.kickEnvelope) * Psychedelic70sVisualization.KICK_RELEASE;
     const kick: boolean = kickLevel > this.previousKick
-      && kickLevel >= this.kickAverage + SingularityVisualization.ONSET_MARGIN
-      && kickLevel >= SingularityVisualization.ONSET_FLOOR;
+      && kickLevel >= this.kickAverage + Psychedelic70sVisualization.ONSET_MARGIN
+      && kickLevel >= Psychedelic70sVisualization.ONSET_FLOOR;
     this.previousKick = kickLevel;
-    this.kickAverage += (kickLevel - this.kickAverage) * SingularityVisualization.KICK_AVERAGE_RATE;
+    this.kickAverage += (kickLevel - this.kickAverage) * Psychedelic70sVisualization.KICK_AVERAGE_RATE;
     const newest: number = this.newestRingRadius();
-    if ((kick && newest >= SingularityVisualization.RING_MIN_SPACING) || newest >= this.fillSpacing) {
+    if ((kick && newest >= Psychedelic70sVisualization.RING_MIN_SPACING) || newest >= this.fillSpacing) {
       this.startRing();
       this.fillSpacing = this.pickFillSpacing();
     }
 
-    if (bassLevel < SingularityVisualization.BASS_THRESHOLD) return;
+    if (bassLevel < Psychedelic70sVisualization.BASS_THRESHOLD) return;
     const now: number = performance.now();
-    if (now - this.lastBassTriggerTime < SingularityVisualization.BASS_COOLDOWN_MS) return;
+    if (now - this.lastBassTriggerTime < Psychedelic70sVisualization.BASS_COOLDOWN_MS) return;
     this.lastBassTriggerTime = now;
 
     const from: number = this.currentHue();
-    this.hue = (this.hue + SingularityVisualization.HUE_JUMP_DEGREES) % 360;
+    this.hue = (this.hue + Psychedelic70sVisualization.HUE_JUMP_DEGREES) % 360;
 
-    if (Math.random() < SingularityVisualization.SNAP_PROBABILITY) {
+    if (Math.random() < Psychedelic70sVisualization.SNAP_PROBABILITY) {
       this.sweep = 1;
     } else {
       this.sweepFromHue = from;
@@ -954,10 +968,10 @@ export class SingularityVisualization extends Canvas2DVisualization {
    */
   private kickLevel(): number {
     const binCount: number = this.freqArray.length;
-    const sampleRate: number = this.analyser.context?.sampleRate || SingularityVisualization.FALLBACK_SAMPLE_RATE;
+    const sampleRate: number = this.analyser.context?.sampleRate || Psychedelic70sVisualization.FALLBACK_SAMPLE_RATE;
     const binHz: number = sampleRate / (binCount * 2);
-    const low: number = Math.min(binCount - 1, Math.floor(SingularityVisualization.KICK_LOW_HZ / binHz));
-    const high: number = Math.min(binCount, Math.max(low + 1, Math.ceil(SingularityVisualization.KICK_HIGH_HZ / binHz)));
+    const low: number = Math.min(binCount - 1, Math.floor(Psychedelic70sVisualization.KICK_LOW_HZ / binHz));
+    const high: number = Math.min(binCount, Math.max(low + 1, Math.ceil(Psychedelic70sVisualization.KICK_HIGH_HZ / binHz)));
     let sum: number = 0;
     for (let b: number = low; b < high; b++) sum += this.freqArray[b];
     return sum / (high - low) / 255;
@@ -970,8 +984,8 @@ export class SingularityVisualization extends Canvas2DVisualization {
   private currentHue(): number {
     if (this.sweep >= 1) return this.hue;
     let delta: number = this.hue - this.sweepFromHue;
-    if (delta > SingularityVisualization.HALF_TURN_DEGREES) delta -= 360;
-    else if (delta < -SingularityVisualization.HALF_TURN_DEGREES) delta += 360;
+    if (delta > Psychedelic70sVisualization.HALF_TURN_DEGREES) delta -= 360;
+    else if (delta < -Psychedelic70sVisualization.HALF_TURN_DEGREES) delta += 360;
     // Ease out, so the change lands quickly and settles.
     const eased: number = 1 - (1 - this.sweep) * (1 - this.sweep);
     return (this.sweepFromHue + delta * eased + 360) % 360;
@@ -985,16 +999,16 @@ export class SingularityVisualization extends Canvas2DVisualization {
     this.cachedHue = hueInt;
 
     const stops: readonly {at: number; color: Rgb}[] = [
-      {at: 0, color: SingularityVisualization.UNLIT},
+      {at: 0, color: Psychedelic70sVisualization.UNLIT},
       {
-        at: SingularityVisualization.DEEP_STOP,
-        color: this.hslToRgb(hue + SingularityVisualization.DEEP_HUE_SHIFT, SingularityVisualization.DEEP_SATURATION, SingularityVisualization.DEEP_LIGHTNESS),
+        at: Psychedelic70sVisualization.DEEP_STOP,
+        color: this.hslToRgb(hue + Psychedelic70sVisualization.DEEP_HUE_SHIFT, Psychedelic70sVisualization.DEEP_SATURATION, Psychedelic70sVisualization.DEEP_LIGHTNESS),
       },
-      {at: SingularityVisualization.MAIN_STOP, color: this.hslToRgb(hue, SingularityVisualization.MAIN_SATURATION, SingularityVisualization.MAIN_LIGHTNESS)},
-      {at: 1, color: this.hslToRgb(hue, SingularityVisualization.HOT_SATURATION, SingularityVisualization.HOT_LIGHTNESS)},
+      {at: Psychedelic70sVisualization.MAIN_STOP, color: this.hslToRgb(hue, Psychedelic70sVisualization.MAIN_SATURATION, Psychedelic70sVisualization.MAIN_LIGHTNESS)},
+      {at: 1, color: this.hslToRgb(hue, Psychedelic70sVisualization.HOT_SATURATION, Psychedelic70sVisualization.HOT_LIGHTNESS)},
     ];
 
-    const top: number = SingularityVisualization.RAMP_STEPS - 1;
+    const top: number = Psychedelic70sVisualization.RAMP_STEPS - 1;
     let stop: number = 0;
     for (let step: number = 0; step <= top; step++) {
       const at: number = step / top;
