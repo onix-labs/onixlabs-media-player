@@ -230,9 +230,16 @@ const GL_CONSTANTS: Readonly<Record<string, number>> = {
   LINK_STATUS: 0x8B82,
   ARRAY_BUFFER: 0x8892,
   STATIC_DRAW: 0x88E4,
+  DYNAMIC_DRAW: 0x88E8,
+  ELEMENT_ARRAY_BUFFER: 0x8893,
+  UNSIGNED_SHORT: 0x1403,
+  BLEND: 0x0BE2,
+  ONE: 1,
+  ONE_MINUS_SRC_COLOR: 0x0301,
   TEXTURE_2D: 0x0DE1,
   TEXTURE0: 0x84C0,
   TEXTURE1: 0x84C1,
+  REPEAT: 0x2901,
   TEXTURE_MIN_FILTER: 0x2801,
   TEXTURE_MAG_FILTER: 0x2800,
   TEXTURE_WRAP_S: 0x2802,
@@ -572,6 +579,14 @@ export class FakeAnalyser {
   public getByteFrequencyData(target: Uint8Array): void {
     this.spectrumReads.push(target.length);
     for (let i: number = 0; i < target.length; i++) target[i] = this.spectrum(i, target.length);
+  }
+
+  /** Reads the same spectrum in decibels, over the analyser's default range. */
+  public getFloatFrequencyData(target: Float32Array): void {
+    for (let i: number = 0; i < target.length; i++) {
+      const level: number = this.spectrum(i, target.length);
+      target[i] = level === 0 ? -Infinity : level / 255 * 70 - 100;
+    }
   }
 
   public getByteTimeDomainData(target: Uint8Array): void {

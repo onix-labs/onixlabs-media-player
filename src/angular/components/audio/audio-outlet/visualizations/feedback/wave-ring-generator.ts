@@ -1,4 +1,4 @@
-import {roundedLevel} from './rounded-level';
+import {WAVE_JOIN_SHARE, joinedWaveLevel} from './joined-wave-level';
 import type {SurfaceFrame} from './surface-frame';
 import type {SurfaceGenerator} from './surface-generator';
 import type {SurfaceMesh} from './surface-mesh';
@@ -20,18 +20,11 @@ const RING_REACH: number = 0.49;
 /** Half the width of the line, in surface heights. */
 const HALF_WIDTH: number = 0.0045;
 
-/** Share of each copy over which its end turns into its beginning. */
-const JOIN_SHARE: number = 0.25;
-
 /**
  * One stretch of the waveform wrapped round the centre, as often as asked.
  *
  * Copies are turned round the ring and never flipped, as Reactor's are, so it
  * looks balanced without looking mirrored.
- *
- * A waveform does not end where it began, so the last part of a copy fades into
- * the sound from just before its first part. That sound runs straight on into
- * the start, which joins the copies without a step or a corner.
  *
  * The stage gives the fraction of the waveform each copy shows, the brightness,
  * how far either side of a point is blended into it as a fraction of a copy, and
@@ -45,7 +38,7 @@ export class WaveRingGenerator implements SurfaceGenerator {
 
   public constructor(args: readonly number[]) {
     // The sound before the start has to fit in the samples as well.
-    this.portion = Math.min(1 / (1 + JOIN_SHARE), Math.max(0, args[0] ?? DEFAULT_PORTION));
+    this.portion = Math.min(1 / (1 + WAVE_JOIN_SHARE), Math.max(0, args[0] ?? DEFAULT_PORTION));
     this.intensity = args[1] ?? DEFAULT_INTENSITY;
     this.rounding = args[2] ?? DEFAULT_ROUNDING;
     this.repeats = Math.max(1, Math.round(args[3] ?? DEFAULT_REPEATS));
@@ -69,14 +62,6 @@ export class WaveRingGenerator implements SurfaceGenerator {
   /** The waveform's level some of the way through a copy, 0 to 1. */
   private levelAt(samples: Uint8Array, along: number): number {
     const span: number = (samples.length - 1) * this.portion;
-    const reach: number = span * this.rounding;
-    const position: number = (JOIN_SHARE + along) * span;
-    const level: number = roundedLevel(samples, position, reach);
-
-    const joined: number = (along - (1 - JOIN_SHARE)) / JOIN_SHARE;
-    if (joined <= 0) return level;
-    // Eased at both ends, so the blend itself leaves no corner.
-    const share: number = joined * joined * (3 - 2 * joined);
-    return level + (roundedLevel(samples, position - span, reach) - level) * share;
+    return joinedWaveLevel(samples, WAVE_JOIN_SHARE * span, span, span * this.rounding, along);
   }
 }

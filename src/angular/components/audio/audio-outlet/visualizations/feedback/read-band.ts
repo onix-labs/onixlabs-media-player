@@ -1,8 +1,5 @@
-/** Lowest bin read, which skips the always-busy DC end of the spectrum. */
-const FIRST_BIN: number = 2;
-
-/** Highest bin read, as a fraction of the spectrum: about 13 kHz at 44.1 kHz. */
-const TOP_FRACTION: number = 0.6;
+import {bandRange} from './band-range';
+import type {BandRange} from './band-range';
 
 /** Byte level, as a fraction of full scale, that counts as silence. */
 const FLOOR: number = 0.4;
@@ -25,10 +22,7 @@ const BIN_MAX: number = 255;
  * @returns Loudness, 0 to 1
  */
 export function readBand(bins: Uint8Array, band: number, bandCount: number): number {
-  const top: number = Math.max(FIRST_BIN + 1, bins.length * TOP_FRACTION);
-  const ratio: number = top / FIRST_BIN;
-  const start: number = Math.floor(FIRST_BIN * Math.pow(ratio, band / bandCount));
-  const end: number = Math.max(start + 1, Math.floor(FIRST_BIN * Math.pow(ratio, (band + 1) / bandCount)));
+  const {start, end}: BandRange = bandRange(bins.length, band, bandCount);
 
   let peak: number = 0;
   for (let bin: number = start; bin < end && bin < bins.length; bin++) peak = Math.max(peak, bins[bin]);

@@ -1,645 +1,900 @@
 /**
- * @fileoverview Onix visualization with pulsating gradient circle.
+ * @fileoverview Onix - the ONIXLabs orb, played by the music.
  *
- * Creates an ambient visual effect with a central pulsating circle that
- * responds to audio. The circle uses ONIXLabs brand colors in a smooth
- * gradient stroke that rotates and creates mesmerizing trail effects.
- * A white inner circle pulsates to bass/kick drums for added impact.
+ * The logo is a ring in the brand colours round a plain disc, with a clear gap
+ * between them. Here the disc is white on black, and everything keeps the logo's
+ * proportions, so it is still the logo however hard the music plays it.
+ *
+ * - The ring is made of fine strands, and each is the waveform wrapped into a
+ *   circle, twice round, as Ripple's is. Each shows the sound a moment earlier
+ *   than the last, so a change of shape runs through them, and the whole ring
+ *   slowly turns.
+ * - Sound streams off the outside of the ring and is swept into a swirl. Each
+ *   part of the spectrum leaves from its own place, the bass and treble twice
+ *   round, so the bass makes two broad arms.
+ * - The disc swells with the bass and jumps on every beat. Now and then, a beat
+ *   goes off in it like a bomb. The blast runs outward, fast and then slowing. It lights and nudges the strands,
+ *   then carries the clouds away with it in a bright shell. They never come back:
+ *   the dark it leaves behind travels outward too, and new cloud follows it. Some
+ *   blasts are white-hot, and the dark is white at first and cools to black,
+ *   while the disc does the opposite, like an eclipse.
  *
  * Technical details:
- * - Central circle uses ONIXLabs brand color gradient stroke
- * - Circle pulses with audio waveform data
- * - White inner circle responds to bass frequencies (kick drums, no trail
- *   effect), enveloped with a fast attack and slow release so kicks punch
- *   without the radius jittering between frames
- * - Rotating trails with zoom and fade effects on outer circle, the zoom
- *   accelerating with radius so data falls away toward the outer rings
- * - Optimized with canvas reuse and pre-allocated arrays
- *
- * Performance optimizations:
- * - Reuses trail/temp canvases instead of recreating
- * - Pre-allocated point arrays avoid GC pressure
- * - Pre-computed trigonometric lookup tables for center circle
+ * - The strands are traced as ribbons over a full-screen pass that draws the rest.
+ *   They add light the way the pass does, so nothing burns out where they cross
+ * - The swirl is not a picture fed back into itself, which
+ *   would blur and wash out; it is a record of the last few seconds of sound,
+ *   and each pixel looks up the moment whose cloud has got that far
+ * - The gap between the disc and the ring is kept dark, as that is what makes
+ *   the shape recognisable
  *
  * @module app/components/audio/audio-outlet/visualizations/onix-visualization
  */
 
-import {Canvas2DVisualization, OffscreenCanvasPair, VisualizationConfig} from './visualization';
-import {ONIX_COLORS_FLAT, ONIX_COLOR_COUNT, TWO_PI} from './visualization-constants';
+import {BeatDetector} from './feedback/beat-detector';
+import {CloudDrift} from './feedback/cloud-drift';
+import {WAVE_JOIN_SHARE, joinedWaveLevel} from './feedback/joined-wave-level';
+import {linkProgram} from './feedback/link-program';
+import {readBand} from './feedback/read-band';
+import {roundedLevel} from './feedback/rounded-level';
+import {smoothRing} from './feedback/smooth-ring';
+import {uncappedBass} from './feedback/uncapped-bass';
+import {StepClock} from './feedback/step-clock';
+import {StrandMesh} from './feedback/strand-mesh';
+import {WebGLVisualization, VisualizationConfig} from './visualization';
+import {ONIX_COLORS_FLAT, ONIX_COLOR_COUNT} from './visualization-constants';
+
+// ============================================================================
+// Shape, in half the shorter side of the view
+// ============================================================================
+
+/** Outer edge of the ring. */
+const RING_OUTER: number = 0.62;
+
+/** The logo's own proportions: the inner edge of its ring and the edge of its disc, against the outer edge. */
+const LOGO_INNER: number = 0.714;
+const LOGO_DISC: number = 0.4286;
+
+/** Inner edge of the ring, and edge of the disc at full size. */
+const RING_INNER: number = RING_OUTER * LOGO_INNER;
+const DISC_RADIUS: number = RING_OUTER * LOGO_DISC;
+
+/** Size of the disc in silence, as a share of its full size, and what steady bass and a beat each add. */
+const DISC_REST: number = 0.7;
+const DISC_BASS: number = 0.14;
+const DISC_BEAT: number = 0.16;
+
+/** Strands in the ring, and points round each. */
+const STRANDS: number = 9;
+const POINTS: number = 720;
+
+/** Half the width of a strand, glow and all. */
+const STRAND_GLOW: number = 0.028;
+
+/** How far the waveform bends the strands. Loud peaks are held to half of it, which keeps them off the disc. */
+const WAVE_REACH: number = 0.6;
+
+/** Moments between one strand and the next. */
+const STRAND_LAG: number = 3;
+
+/** How far the strands wind over and under one another, as a share of the ring's width. Little, so that the waveform is what shows. */
+const STRAND_WEAVE: number = 0.4;
+
+/** What each strand differs in: windings round the ring, speed of winding, where in the winding it starts, and height. */
+const LEAST_WINDINGS: number = 2;
+const WINDING_CHOICES: number = 4;
+const LEAST_WIND_SPEED: number = 0.5;
+const WIND_SPEED_STEP: number = 0.1;
+const WIND_SPEED_CHOICES: number = 5;
+const WIND_START: number = 2.4;
+const LEAST_HEIGHT: number = 0.75;
+const HEIGHT_STEP: number = 0.19;
+const HEIGHT_RANGE: number = 0.5;
+
+/** Brightness of a strand in silence, and what loudness and a passing beat each add. */
+const STRAND_LIGHT: number = 0.45;
+const STRAND_LOUD_LIGHT: number = 0.6;
+const STRAND_BEAT_LIGHT: number = 0.9;
+
+/** How far the ring grows at full bass. */
+const RING_SWELL: number = 0.02;
+
+/** Width of the light at the front of a blast, how fast it fades on its way, and how far the front nudges the strands. */
+const BLAST_WIDTH: number = 0.09;
+const BLAST_FADE: number = 1.2;
+const BLAST_NUDGE: number = 0.05;
+
+/** Where the clouds leave the ring, a little inside its outer edge, and how unevenly they spread from there. */
+const CLOUD_START: number = 0.602;
+const CLOUD_BILLOW: number = 0.04;
+
+/** Distance from there that the chart of the clouds covers, columns in it, and the greatest thickness it can show. */
+const CLOUD_REACH: number = 2.2;
+const CLOUD_COLUMNS: number = 512;
+const THICKEST_CLOUD: number = 4;
+
+// ============================================================================
+// Motion
+// ============================================================================
+
+/** Milliseconds between steps, keeping one speed at any frame rate. */
+const STEP_INTERVAL_MS: number = 1000 / 60;
+
+/** Radians the strands wind on each step, and turns the colours make. */
+const WIND_RATE: number = 0.007;
+const COLOUR_RATE: number = 0.0004;
+
+/** Radians after which the winding starts again. Every strand's motion is a whole multiple of a tenth of it. */
+const WIND_LOOP: number = Math.PI * 20;
+
+/** How far a blast runs beyond the disc in the end, and the share of what is left that it covers each step. */
+const BLAST_REACH: number = 1.7;
+const BLAST_RATE: number = 0.022;
+
+/** How far the clouds drift each step when left alone. */
+const CLOUD_PACE: number = 0.0067;
 
 /**
- * Onix visualization with pulsating gradient circle.
+ * How much of the speed of a blast the clouds take up, and how far ahead of the front and behind it they feel it.
  *
- * Renders a central pulsating circle with ONIXLabs brand color
- * gradient stroke, creating mesmerizing rotating trail effects.
+ * Well under all of its speed, and felt far ahead, so that the clouds are heaved
+ * outward as a body. Any closer to all of it scrapes them up into a thin line.
  */
-export class OnixVisualization extends Canvas2DVisualization {
-  /** Radians the trail rotates per frame. */
-  private static readonly ROTATION_SPEED: number = 0.005;
+const BLAST_CARRY: number = 0.55;
+const BLAST_AHEAD: number = 0.55;
+const BLAST_BEHIND: number = 0.24;
 
-  /** Radians the waveform circle rotates per frame. */
-  private static readonly WAVEFORM_ROTATION_SPEED: number = 0.0125;
+/** Share left after each step of the lull that follows a blast, when the ring gives off no cloud. */
+const LULL_KEEP: number = 0.86;
 
-  /**
-   * Per-frame trail fade rate.
-   *
-   * 0.025 lifted by the power curve the trail was tuned on, kept to full
-   * precision so the trail's length is unchanged.
-   */
-  private static readonly FADE_RATE: number = 0.025069410897526945;
+/** Least steps between blasts: ten seconds. Any more often and they stop being an event. */
+const BLAST_GAP_STEPS: number = 600;
 
-  /** Gain applied to the waveform samples before they are drawn. */
-  private static readonly SENSITIVITY_FACTOR: number = 0.8;
+/** Share of blasts that are white-hot, the light in their wake, and how much of it is left after each step. */
+const WHITE_CHANCE: number = 0.35;
+const WHITE_LIGHT: number = 4;
+const WHITE_KEEP: number = 0.955;
 
-  /** Width of the waveform circle's stroke, in pixels. */
-  private static readonly LINE_WIDTH: number = 1;
+/** How far past black a white-hot blast takes the disc, which holds it there for a moment before it fades back to white. */
+const ECLIPSE_HOLD: number = 1.6;
 
-  /** Per-frame outward zoom applied to the trail. */
-  private static readonly ZOOM_SCALE: number = 1.01;
+/** Share of a blast's force left after each step, and its least force, as quiet music has beats too. */
+const FORCE_KEEP: number = 0.976;
+const LEAST_FORCE: number = 0.35;
 
-  /** Number of points around the pulsating center circle. */
-  private static readonly CENTER_CIRCLE_POINTS: number = 128;
+/** Share of a beat left after each step. */
+const BEAT_KEEP: number = 0.95;
 
-  /**
-   * Number of concentric rings the trail is redrawn in.
-   *
-   * Canvas2D transforms a whole image at once, so a single rotate and scale
-   * moves every radius identically - a uniform smear that never forms
-   * structure. Rings give each radius its own transform so neighbouring radii
-   * shear against each other and the feedback loop winds them.
-   *
-   * Set to 1 to go back to a single uniform transform.
-   */
-  private static readonly TRAIL_RING_COUNT: number = 32;
+/**
+ * Share of the way toward the sound that things move each step.
+ *
+ * Loudness comes up within a few frames, so the music is still plainly seen, and
+ * dies away slowly.
+ */
+const LOUDER_EASE: number = 0.22;
+const QUIETER_EASE: number = 0.045;
+const DISC_EASE: number = 0.2;
 
-  /** Extra rotation at the outermost ring versus the innermost, per frame. */
-  private static readonly RING_SHEAR: number = 0.0125;
+/**
+ * Steps the ring takes to glide from one shape to the next.
+ *
+ * The waveform is a new shape every frame, and following them all makes the ring
+ * shake, while averaging them wears the shape away. So the ring takes a real one
+ * every so often and glides to it.
+ */
+const GLIDE_STEPS: number = 9;
 
-  /**
-   * Amplitude of the cosine ripple applied to each ring's zoom.
-   *
-   * Bounded by banding rather than by taste, and sharing that budget with the
-   * acceleration below. The step between adjacent rings is the sum of both
-   * gradients - this one contributes ripple times two pi times the cycle count
-   * over the ring count - and once the total grows the boundaries read as hard
-   * concentric shells. At the current values the ripple contributes 0.0059 and
-   * the acceleration 0.0007, for 0.0066 together.
-   */
-  private static readonly RING_RIPPLE: number = 0.0075;
+/** Share of the way toward the glide moved each step, which rounds off the change of direction between glides. */
+const GLIDE_EASE: number = 0.35;
 
-  /** Ripple cycles spanning the radius. Several, so bands do not sweep as one. */
-  private static readonly RIPPLE_CYCLES: number = 8;
+// ============================================================================
+// Audio
+// ============================================================================
 
-  /**
-   * How much faster the outermost ring zooms than the innermost.
-   *
-   * Waveform data is born at the source circle and carried outward by the
-   * zoom. A uniform zoom carries it out at a constant rate; this makes the
-   * rate grow with radius, so data lingers near the source and then falls away
-   * faster the further out it gets.
-   *
-   * Cubic rather than linear on purpose: t cubed stays near zero across the
-   * inner half and climbs steeply beyond it, which is what makes it read as
-   * falling away rather than as everything simply moving quicker. Against the
-   * current base zoom the innermost rings travel at 0.5% a frame and the rim
-   * at 2.0%, four times faster.
-   *
-   * Opposite in sign to the cubic it replaces, which slowed the rim. Content
-   * still reaches the corners - every ring zooms outward - but crosses the
-   * outer region faster, so it thins out there. That thinning is the effect.
-   */
-  private static readonly RING_ACCELERATION: number = 0.015;
+/** Places round the ring where the sound is recorded, and moments kept. Both powers of two, so the texture can wrap. */
+const PLACES: number = 256;
+const MOMENTS: number = 256;
 
-  /** Radians the ripple pattern drifts per frame. */
-  private static readonly RIPPLE_DRIFT: number = 0.025;
+/** Bands of the spectrum, and how many times they are laid round the ring. */
+const BANDS: number = 16;
+const REPEATS: number = 2;
 
-  /**
-   * Ring widths the boundaries slide per frame.
-   *
-   * Sliding them means a given radius falls in one ring on some frames and its
-   * neighbour on others, so the step between them is dithered over time rather
-   * than baking into the trail at a fixed radius.
-   */
-  private static readonly RING_BOUNDARY_DRIFT: number = 0.03;
+/** Bands either side of a place that its loudness is spread over, so that the swirl has no hard edges. */
+const SPREAD: number = 1.6;
 
-  /**
-   * Attack coefficient for the bass envelope.
-   *
-   * High, so a kick still arrives with its edge intact. The circle was reading
-   * raw instantaneous bass, which jitters frame to frame rather than pulsing;
-   * smoothing both directions equally would fix the jitter by blunting the
-   * transient, which is the one thing this element exists to show.
-   */
-  private static readonly BASS_ATTACK: number = 0.55;
+/** Bands at the bass end of the spectrum that swell the disc. */
+const BASS_BANDS: number = 2;
 
-  /** Release coefficient. Low, so the circle decays rather than flickering out. */
-  private static readonly BASS_RELEASE: number = 0.07;
+/** Share of the waveform shown, and copies of it round the ring. Both Ripple's. */
+const WAVE_PORTION: number = 0.14;
+const WAVE_COPIES: number = 2;
 
-  /** Radius, in pixels, over which the circle fades in instead of popping on. */
-  private static readonly BASS_FADE_IN_RADIUS: number = 6;
+/** How much of a copy is blended into each point, and how many points either side are smoothed together after that. Hiss would make such fine lines bristle. */
+const WAVE_ROUNDING: number = 0.028;
+const WAVE_SMOOTHING: number = 7;
 
-  /** Gain applied to the bass level when sizing the circle. */
-  private static readonly BASS_GAIN: number = 1.2;
+/**
+ * How closely the strands keep to a circle, 0 to 1.
+ *
+ * Bass is a wave far longer than the stretch shown, so on its own it pulls the
+ * whole ring out of round. This much of that slow lean is taken away, over this
+ * share of a copy either side, and the shape that is left rides on the circle.
+ */
+const ROUNDNESS: number = 0.7;
+const LEAN_SHARE: number = 0.25;
 
-  /** Fraction of the radius held at full white before the falloff starts. */
-  private static readonly BASS_CORE_STOP: number = 0.55;
+/** Share of the waveform searched for somewhere to start from, and the gap between the samples looked at. */
+const START_SEARCH: number = 0.4;
+const START_STRIDE: number = 4;
 
-  /** Alpha the fill falls off to at the circle's edge. */
-  private static readonly BASS_EDGE_ALPHA: number = 0.3;
+/** Level of the waveform in silence, out of 1. */
+const LEVEL_REST: number = 128 / 255;
 
-  /** Alpha of the near-white filament drawn over the gradient core. */
-  private static readonly FILAMENT_ALPHA: number = 0.5;
+/** Byte that stands for silence in the record of the waveform, and the largest byte. */
+const BYTE_REST: number = 128;
+const BYTE_MAX: number = 255;
 
-  /**
-   * Width of the filament, in pixels. The same as the stroke: any thinner
-   * would be sub-pixel.
-   */
-  private static readonly FILAMENT_WIDTH: number = 1;
+/** Bytes per RGBA texel, and per colour in the brand palette. */
+const RGBA_STRIDE: number = 4;
+const RGB_STRIDE: number = 3;
 
-  /** Blur radius of the bloom pass, in pixels. */
-  private static readonly BLOOM_BLUR: number = 64;
+/** Bytes in a float, floats to each corner of a strand, and where the brightness comes among them. */
+const FLOAT_BYTES: number = 4;
+const CORNER_FLOATS: number = 5;
+const CORNER_LIGHT: number = 4;
 
-  /** Strength of the additive bloom pass. */
-  private static readonly BLOOM_STRENGTH: number = 1;
+/** Vertex shader: a full-screen triangle pair. */
+const VERTEX_SHADER: string = `
+attribute vec2 aPosition;
+varying vec2 vPosition;
+void main() {
+  vPosition = aPosition;
+  gl_Position = vec4(aPosition, 0.0, 1.0);
+}
+`;
 
-  /**
-   * Resolution the bloom is blurred at, as a fraction of the canvas.
-   *
-   * A 64px blur is so soft that a quarter-resolution copy blurred by 16px is
-   * indistinguishable from it, at a small fraction of the cost.
-   */
-  private static readonly BLOOM_SCALE: number = 0.25;
+/** What both fragment shaders start with. */
+const FRAGMENT_PRELUDE: string = `
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
 
-  /**
-   * Most pixels the trail buffer may hold. 1280x720.
-   *
-   * The trail is redrawn from itself once per ring every frame, so its cost is
-   * a multiple of its pixel count. Above this budget it renders smaller and is
-   * scaled up, and the waveform circle is redrawn at full size on top.
-   */
-  private static readonly TRAIL_PIXEL_BUDGET: number = 921_600;
+uniform sampler2D uColours;
+uniform vec2 uSize;
+uniform float uAlpha;
 
+/* The logo's colours, clockwise from orange on the right. */
+vec3 brand(float place) {
+  vec3 colour = texture2D(uColours, vec2(place + 0.5 / ${ONIX_COLOR_COUNT.toFixed(1)}, 0.5)).rgb;
+  /* Deepened, as light added to light turns pale. */
+  return pow(colour, vec3(1.7));
+}
+
+/* How light looks once it is bright enough to begin to saturate. */
+vec3 exposed(vec3 light) {
+  return 1.0 - exp(-light * 1.5);
+}
+`;
+
+/** Places the corners of the strands. */
+const STRAND_VERTEX_SHADER: string = `
+attribute vec2 aPosition;
+attribute vec2 aPlace;
+attribute float aLight;
+uniform vec2 uSize;
+varying vec2 vPlace;
+varying float vLight;
+void main() {
+  vPlace = aPlace;
+  vLight = aLight;
+  gl_Position = vec4(aPosition * min(uSize.x, uSize.y) / uSize, 0.0, 1.0);
+}
+`;
+
+/** Draws the strands: a fine bright line in a soft glow. */
+const STRAND_FRAGMENT_SHADER: string = `${FRAGMENT_PRELUDE}
+varying vec2 vPlace;
+varying float vLight;
+
+void main() {
+  float pixel = 2.0 / min(uSize.x, uSize.y);
+  float gap = abs(vPlace.y) * ${STRAND_GLOW.toFixed(4)};
+  float strand = pixel * 0.9 / (gap + pixel * 0.7) * smoothstep(1.0, 0.0, abs(vPlace.y));
+  /* No alpha, as the view beneath already has it. */
+  gl_FragColor = vec4(exposed((brand(vPlace.x) * 1.1 + 0.12) * strand * vLight) * uAlpha, 0.0);
+}
+`;
+
+/** Draws everything but the strands. */
+const FRAGMENT_SHADER: string = `${FRAGMENT_PRELUDE}
+varying vec2 vPosition;
+
+/* The recorded sound: round the ring across, back in time upward. Red is loudness, green the waveform. */
+uniform sampler2D uSound;
+uniform float uNow;
+uniform float uTurn;
+uniform float uDisc;
+uniform float uBass;
+/* Which moment's cloud is at each distance from the ring, and how thick it is there. */
+uniform sampler2D uClouds;
+/* How far out the front of the last blast is, and the force left in it. */
+uniform float uFront;
+uniform float uForce;
+/* Moments since it went off, and the white heat left in its wake. */
+uniform float uSince;
+uniform float uWhite;
+
+const float TAU = 6.2831853;
+const float OUTER = ${RING_OUTER.toFixed(4)};
+const float INNER = ${RING_INNER.toFixed(4)};
+const float COLUMNS = ${CLOUD_COLUMNS.toFixed(1)};
+
+/* Loudness, waveform and cloud given off at a place, so many moments ago. */
+vec3 soundAt(float place, float ago) {
+  vec4 texel = texture2D(uSound, vec2(place, uNow - ago / ${MOMENTS.toFixed(1)}));
+  return vec3(texel.r, (texel.g - 0.50196) * 2.0, texel.b);
+}
+
+/* Moment and thickness in one column of the chart. */
+vec2 cloudIn(float column) {
+  vec4 texel = texture2D(uClouds, vec2((column + 0.5) / COLUMNS, 0.5));
+  return vec2(texel.r * 255.0 + texel.g * 255.0 / 256.0, texel.b * ${THICKEST_CLOUD.toFixed(1)});
+}
+
+/* The same at a distance. The moment is split over two bytes, so the texture cannot do the blending. */
+vec2 cloudAt(float beyond) {
+  float column = clamp(beyond / ${CLOUD_REACH.toFixed(4)}, 0.0, 1.0) * (COLUMNS - 1.0);
+  float before = floor(column);
+  return mix(cloudIn(before), cloudIn(min(before + 1.0, COLUMNS - 1.0)), column - before);
+}
+
+void main() {
+  float pixel = 2.0 / min(uSize.x, uSize.y);
+  vec2 p = vPosition * uSize / min(uSize.x, uSize.y);
+  float away = length(p);
+  float angle = atan(-p.y, p.x);
+  float place = angle / TAU;
+
+  vec3 sound = soundAt(place, 0.5);
+  float middle = (OUTER + INNER) * 0.5 + uBass * ${RING_SWELL.toFixed(4)};
+  float halfWidth = (OUTER - INNER) * 0.5;
+  float across = (away - middle) / halfWidth;
+
+  vec3 tint = brand(place - uTurn);
+  vec3 light = vec3(0.0);
+
+  /* Clouds and blasts billow, so that they are never plain circles. The unevenness
+     turns with the colours and grows with distance, so it never draws them back in. */
+  float round = (place - uTurn) * TAU;
+  float billow = sin(round * 2.0 + 1.0) + 0.6 * sin(round * 3.0 + 4.0) + 0.25 * sin(round * 5.0);
+  float beyond = (away - ${CLOUD_START.toFixed(4)}) * (1.0 + ${CLOUD_BILLOW.toFixed(4)} * billow);
+
+  /* The light a blast sends out. */
+  float glare = (${CLOUD_START.toFixed(4)} + beyond - uFront) / ${BLAST_WIDTH.toFixed(4)};
+  float pulse = exp(-glare * glare - uFront * ${BLAST_FADE.toFixed(4)}) * min(uForce * 1.5, 1.0);
+
+  /* A faint body, truly round, that gives the ring its solid shape. */
+  float body = smoothstep(1.25, 0.75, abs(across));
+  light += tint * body * (0.1 + 0.2 * sound.x + pulse * 0.6);
+
+  /* The sound streaming off the ring, swept round as it goes. */
+  if (beyond > 0.0) {
+    vec2 cloud = cloudAt(beyond);
+    float ago = cloud.x;
+    float swept = place - beyond * 0.27;
+    vec3 then = soundAt(swept, ago + 0.5);
+    float grain = 0.65 + 0.9 * then.y + 5.0 * then.y * then.y;
+    float stream = then.z * then.z * grain * exp(-ago * 0.006 - beyond * 0.5) * smoothstep(0.0, 0.09, beyond);
+    stream *= smoothstep(${(MOMENTS - 4).toFixed(1)}, ${(MOMENTS * 0.6).toFixed(1)}, ago);
+    light += brand(swept - uTurn) * stream * 2.6 * sqrt(cloud.y);
+
+    /* The wake of a white-hot blast, which reaches as far as the cloud given off when it went off.
+       It fills the wake to begin with and then draws up behind the front, as a flat white would fade through a dull grey. */
+    float trail = pow(clamp(ago / max(uSince, 1.0), 0.0, 1.0), uSince * 0.09);
+    light += vec3(uWhite) * trail * smoothstep(uSince + 5.0, uSince, ago) * smoothstep(0.0, 0.12, beyond);
+  }
+
+  light += tint * pulse * 0.22 * step(uDisc, away);
+
+  /* The disc, with a little of its light spilling into the gap. A white-hot blast
+     turns it black, and more light spills round it then, or it would be lost against the gap. */
+  float eclipse = min(1.0, uWhite * ${(ECLIPSE_HOLD / WHITE_LIGHT).toFixed(4)});
+  float disc = smoothstep(pixel, -pixel, away - uDisc);
+  light += vec3(1.0) * exp(-max(away - uDisc, 0.0) * 22.0) * (0.22 * (0.4 + uBass) + 0.9 * eclipse);
+  light = mix(exposed(light), vec3(1.0 - eclipse), disc);
+
+  gl_FragColor = vec4(light, 1.0) * uAlpha;
+}
+`;
+
+/** The uniforms each shader takes. */
+const UNIFORMS: readonly string[] =
+  ['uSound', 'uColours', 'uSize', 'uNow', 'uTurn', 'uDisc', 'uBass', 'uFront', 'uForce', 'uSince', 'uWhite', 'uClouds', 'uAlpha'];
+const STRAND_UNIFORMS: readonly string[] = ['uColours', 'uSize', 'uAlpha'];
+
+/** Onix - the ONIXLabs orb, played by the music. */
+export class OnixVisualization extends WebGLVisualization {
   public readonly name: string = 'Onix';
   public readonly category: string = 'Signature';
 
-  /** Audio data buffers. */
+  /** Time-domain samples, which bend the ring. */
   private dataArray: Uint8Array<ArrayBuffer>;
-  private frequencyData: Uint8Array<ArrayBuffer>;
 
-  /** Trail canvas (reused, not recreated each frame) - THIS IS THE KEY OPTIMIZATION. */
-  private trailCanvas: HTMLCanvasElement | null = null;
-  private trailCtx: CanvasRenderingContext2D | null = null;
+  /** Frequency bins, which stream off the ring and swell the disc. */
+  private freqArray: Uint8Array<ArrayBuffer>;
 
-  /** Temp canvas for the zoom/rotate effect (reused, not recreated each frame). */
-  private tempCanvas: HTMLCanvasElement | null = null;
-  private tempCtx: CanvasRenderingContext2D | null = null;
+  /** The same in decibels, which the beats are heard in. */
+  private decibels: Float32Array<ArrayBuffer>;
 
-  /** Small intermediate the bloom is blurred in. */
-  private bloom: OffscreenCanvasPair | null = null;
+  /** Loudness of each band now, 0 to 1, bass first. */
+  private readonly levels: number[] = new Array<number>(BANDS).fill(0);
 
-  /** Smoothed bass envelope driving the centre circle. */
-  private bassLevel: number = 0;
+  /** Loudness at each place, as shown. */
+  private readonly loudness: Float32Array = new Float32Array(PLACES);
 
-  /** Phase of the ring ripple, so the bands migrate rather than sitting still. */
-  private ripplePhase: number = 0;
+  /** The latest shape of the ring, -1 to 1 at each point, and the shapes the strands behind it show, newest first. */
+  private readonly wave: Float32Array = new Float32Array(POINTS);
+  private readonly shapes: Float32Array[] =
+    Array.from({length: STRAND_LAG * (STRANDS - 1) + 1}, (): Float32Array => new Float32Array(POINTS));
 
-  /** Offset of the ring boundaries, in ring widths, so seams do not bake in. */
-  private ringPhase: number = 0;
+  /** The shapes the ring is gliding from and to, and the steps taken between them. */
+  private readonly glideFrom: Float32Array = new Float32Array(POINTS);
+  private readonly glideTo: Float32Array = new Float32Array(POINTS);
+  private glided: number = GLIDE_STEPS;
 
-  /** Current waveform rotation angle. */
-  private waveformAngle: number = 0;
+  /** The strands, and the distances and brightnesses of the one being laid out. */
+  private readonly mesh: StrandMesh = new StrandMesh(STRANDS, POINTS, STRAND_GLOW);
+  private readonly radii: Float32Array = new Float32Array(POINTS);
+  private readonly lights: Float32Array = new Float32Array(POINTS);
 
-  /** Pre-allocated point array to avoid GC pressure. */
-  private readonly centerPoints: Array<{x: number; y: number}>;
+  /** One moment of sound, ready for the texture. */
+  private readonly moment: Uint8Array<ArrayBuffer>;
 
-  /** Pre-computed trigonometric lookup tables for the center circle. */
-  private readonly cosTable: Float32Array;
-  private readonly sinTable: Float32Array;
+  private program: WebGLProgram | null = null;
+  private quadBuffer: WebGLBuffer | null = null;
+  private soundTexture: WebGLTexture | null = null;
+  private colourTexture: WebGLTexture | null = null;
+  private cloudTexture: WebGLTexture | null = null;
+  private readonly uniforms: Record<string, WebGLUniformLocation | null> = {};
+  private strandProgram: WebGLProgram | null = null;
+  private strandBuffer: WebGLBuffer | null = null;
+  private strandIndices: WebGLBuffer | null = null;
+  private readonly strandUniforms: Record<string, WebGLUniformLocation | null> = {};
 
-  /** Pre-computed layout values (updated on resize). */
-  private centerX: number = 0;
-  private centerY: number = 0;
-  private baseCircleRadius: number = 0;
+  /** Set once destroy() runs so a trailing frame cannot touch the released context. */
+  private destroyed: boolean = false;
+
+  /** Decides how many steps to take each frame. */
+  private readonly clock: StepClock = new StepClock(STEP_INTERVAL_MS);
+
+  /** Row of the texture that holds the latest moment. */
+  private row: number = 0;
+
+  /** How far the strands have wound, and the colours have turned. */
+  private wind: number = 0;
+  private turn: number = 0;
+
+  /** How far the bass has swollen the disc, 0 to 1. */
+  private bass: number = 0;
+
+  /** How much of the last beat is left in the disc, 0 to 1. */
+  private kick: number = 0;
+
+  /** Size of the disc, as a share of its full size. */
+  private disc: number = DISC_REST;
+
+  /** How far out the front of the last blast is, the force left in it, and the steps since it went off. */
+  private front: number = DISC_RADIUS;
+  private force: number = 0;
+  private sinceBlast: number = BLAST_GAP_STEPS;
+
+  /** White heat left in the wake of the last blast. */
+  private white: number = 0;
+
+  /** How much of the lull after the last blast is left, 1 being no cloud at all. */
+  private lull: number = 0;
+
+  /** The clouds, and the chart of where they are. */
+  private readonly clouds: CloudDrift = new CloudDrift(MOMENTS, CLOUD_PACE);
+  private readonly cloudChart: Uint8Array<ArrayBuffer>;
+
+  /** Hears the beats. */
+  private readonly beat: BeatDetector = new BeatDetector();
 
   public constructor(config: VisualizationConfig) {
     super(config);
     this.dataArray = new Uint8Array(this.analyser.fftSize) as Uint8Array<ArrayBuffer>;
-    this.frequencyData = new Uint8Array(this.analyser.frequencyBinCount) as Uint8Array<ArrayBuffer>;
-
-    const numPoints: number = OnixVisualization.CENTER_CIRCLE_POINTS;
-
-    // Pre-allocate point arrays
-    this.centerPoints = new Array(numPoints + 1);
-    for (let i: number = 0; i <= numPoints; i++) {
-      this.centerPoints[i] = {x: 0, y: 0};
-    }
-
-    // Pre-compute trigonometric lookup tables for center circle
-    this.cosTable = new Float32Array(numPoints);
-    this.sinTable = new Float32Array(numPoints);
-    for (let i: number = 0; i < numPoints; i++) {
-      const angle: number = (i / numPoints) * TWO_PI;
-      this.cosTable[i] = Math.cos(angle);
-      this.sinTable[i] = Math.sin(angle);
-    }
-  }
-
-  public draw(): void {
-    this.updateFade();
-
-    const ctx: CanvasRenderingContext2D = this.ctx;
-    const width: number = this.width;
-    const height: number = this.height;
-    const centerX: number = this.centerX;
-    const centerY: number = this.centerY;
-    if (width <= 0 || height <= 0) return;
-
-    // Ensure canvases exist
-    if (!this.trailCanvas || !this.trailCtx || !this.tempCanvas || !this.tempCtx) {
-      this.onResize();
-    }
-
-    const trailCtx: CanvasRenderingContext2D = this.trailCtx!;
-    const trailCanvas: HTMLCanvasElement = this.trailCanvas!;
-    const tempCtx: CanvasRenderingContext2D = this.tempCtx!;
-    const tempCanvas: HTMLCanvasElement = this.tempCanvas!;
-
-    // Copy current trails to temp canvas (reused, not recreated)
-    this.copySurface(tempCtx, trailCanvas);
-
-    // Clear trail canvas
-    trailCtx.clearRect(0, 0, width, height);
-
-    // Draw back previous trails with rotation, zoom, and fade.
-    this.ripplePhase = (this.ripplePhase + OnixVisualization.RIPPLE_DRIFT) % TWO_PI;
-    this.ringPhase = (this.ringPhase + OnixVisualization.RING_BOUNDARY_DRIFT) % 1;
-    this.drawShearedTrail(trailCtx, tempCanvas, OnixVisualization.FADE_RATE);
-
-    // Get waveform data
-    this.analyser.getByteTimeDomainData(this.dataArray);
-
-    // Get frequency data for bass detection
-    this.analyser.getByteFrequencyData(this.frequencyData);
-
-    // Update waveform rotation
-    this.waveformAngle -= OnixVisualization.WAVEFORM_ROTATION_SPEED;
-
-    // Draw the center circle with rotation
-    this.calculateCenterCirclePoints();
-    const trailScale: number = trailCanvas.width / width;
-    trailCtx.save();
-    trailCtx.translate(centerX, centerY);
-    trailCtx.rotate(this.waveformAngle);
-    trailCtx.translate(-centerX, -centerY);
-    this.drawCenterCircle(trailCtx, false);
-    trailCtx.restore();
-
-    // Clear main canvas and draw trails, then add a blurred copy on top. Once
-    // content is baked into the trail buffer there is no stroke left to hang a
-    // shadow on, so the glow on the trails has to come from the buffer itself.
-    ctx.clearRect(0, 0, width, height);
-    ctx.drawImage(trailCanvas, 0, 0, width, height);
-
-    // A reduced trail softens this frame's circle with its history; laying the
-    // stroke and filament over again at full size keeps the line sharp.
-    if (trailScale < 1) {
-      ctx.save();
-      ctx.translate(centerX, centerY);
-      ctx.rotate(this.waveformAngle);
-      ctx.translate(-centerX, -centerY);
-      this.drawCenterCircle(ctx, true);
-      ctx.restore();
-    }
-
-    this.drawBloom(
-      this.bloom!, trailCanvas,
-      OnixVisualization.BLOOM_BLUR, OnixVisualization.BLOOM_STRENGTH, OnixVisualization.BLOOM_SCALE
-    );
-
-    // Draw the bass-reactive white circle on main canvas (no trail effect)
-    this.drawBassCircle(ctx);
-
-    this.applyFadeOverlay();
+    this.freqArray = new Uint8Array(this.analyser.frequencyBinCount) as Uint8Array<ArrayBuffer>;
+    this.decibels = new Float32Array(this.analyser.frequencyBinCount) as Float32Array<ArrayBuffer>;
+    this.moment = new Uint8Array(PLACES * RGBA_STRIDE) as Uint8Array<ArrayBuffer>;
+    this.cloudChart = new Uint8Array(CLOUD_COLUMNS * RGBA_STRIDE) as Uint8Array<ArrayBuffer>;
+    this.initGL();
   }
 
   protected override onFftSizeChanged(): void {
     this.dataArray = new Uint8Array(this.analyser.fftSize) as Uint8Array<ArrayBuffer>;
-    this.frequencyData = new Uint8Array(this.analyser.frequencyBinCount) as Uint8Array<ArrayBuffer>;
+    this.freqArray = new Uint8Array(this.analyser.frequencyBinCount) as Uint8Array<ArrayBuffer>;
+    this.decibels = new Float32Array(this.analyser.frequencyBinCount) as Float32Array<ArrayBuffer>;
   }
 
-  protected override onResize(): void {
-    // Pre-compute center values
-    this.centerX = this.width * 0.5;
-    this.centerY = this.height * 0.5;
-    this.baseCircleRadius = Math.min(this.width, this.height) * 0.30;
+  /** Builds the programs, the shapes they draw, and the textures that hold the sound and the colours. */
+  private initGL(): void {
+    const gl: WebGLRenderingContext = this.gl;
 
-    // Create trail canvas if needed
-    if (!this.trailCanvas) {
-      const offscreen: OffscreenCanvasPair = this.createOffscreenCanvas();
-      this.trailCanvas = offscreen.canvas;
-      this.trailCtx = offscreen.ctx;
+    this.program = linkProgram(gl, VERTEX_SHADER, FRAGMENT_SHADER);
+    for (const key of UNIFORMS) this.uniforms[key] = gl.getUniformLocation(this.program, key);
+
+    this.quadBuffer = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.quadBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]), gl.STATIC_DRAW);
+
+    this.strandProgram = linkProgram(gl, STRAND_VERTEX_SHADER, STRAND_FRAGMENT_SHADER);
+    for (const key of STRAND_UNIFORMS) this.strandUniforms[key] = gl.getUniformLocation(this.strandProgram, key);
+
+    this.strandBuffer = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.strandBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, this.mesh.vertices, gl.DYNAMIC_DRAW);
+    this.strandIndices = gl.createBuffer();
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.strandIndices);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, this.mesh.indices, gl.STATIC_DRAW);
+
+    const silence: Uint8Array = new Uint8Array(PLACES * MOMENTS * RGBA_STRIDE);
+    for (let texel: number = 0; texel < silence.length; texel += RGBA_STRIDE) silence[texel + 1] = BYTE_REST;
+    this.soundTexture = this.createWrappingTexture(PLACES, MOMENTS, silence);
+
+    const colours: Uint8Array = new Uint8Array(ONIX_COLOR_COUNT * RGBA_STRIDE);
+    for (let colour: number = 0; colour < ONIX_COLOR_COUNT; colour++) {
+      const from: number = colour * RGB_STRIDE;
+      colours.set(ONIX_COLORS_FLAT.subarray(from, from + RGB_STRIDE), colour * RGBA_STRIDE);
     }
+    this.colourTexture = this.createWrappingTexture(ONIX_COLOR_COUNT, 1, colours);
 
-    // Create temp canvas if needed
-    if (!this.tempCanvas) {
-      const offscreen: OffscreenCanvasPair = this.createOffscreenCanvas();
-      this.tempCanvas = offscreen.canvas;
-      this.tempCtx = offscreen.ctx;
-    }
-
-    if (!this.bloom) {
-      this.bloom = this.createOffscreenCanvas();
-    }
-
-    // The trail and its working copy are held to the pixel budget, and drawn
-    // into in canvas coordinates through a transform.
-    const surface: {width: number; height: number} =
-      this.getSurfaceSize(this.width, this.height, OnixVisualization.TRAIL_PIXEL_BUDGET);
-
-    // Resize trail canvas while preserving content
-    this.resizeCanvasPreserving(this.trailCanvas, this.trailCtx!, surface.width, surface.height);
-    this.applySurfaceTransform(this.trailCtx!, this.width, this.height);
-    // Temp canvas doesn't need content preserved (it's just working space)
-    if (this.tempCanvas.width !== surface.width || this.tempCanvas.height !== surface.height) {
-      this.tempCanvas.width = surface.width;
-      this.tempCanvas.height = surface.height;
-    }
-
-    this.ctx.clearRect(0, 0, this.width, this.height);
+    this.cloudTexture = this.createWrappingTexture(CLOUD_COLUMNS, 1, this.cloudChart);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
   }
 
   /**
-   * Redraws the previous trail with rotation, zoom and fade, sheared by radius.
+   * Creates a smoothed texture that joins up with itself at the edges.
    *
-   * The trail is clipped into concentric rings, each turned and scaled by a
-   * slightly different amount, so the outer field moves differently from the
-   * inner one. A single whole-image transform moves every radius equally,
-   * which smears rather than structures.
-   *
-   * Every ring zooms outward, and increasingly so with radius, so waveform
-   * data born at the source circle accelerates away toward the outer rings
-   * rather than drifting out at a constant rate.
-   *
-   * @param trailCtx - Destination trail context
-   * @param tempCanvas - Copy of the previous trail to read from
-   * @param fadeRate - Per-frame fade
+   * @param width - Width, a power of two
+   * @param height - Height, a power of two
+   * @param texels - What it starts with
+   * @returns The texture
    */
-  private drawShearedTrail(
-    trailCtx: CanvasRenderingContext2D,
-    tempCanvas: HTMLCanvasElement,
-    fadeRate: number
-  ): void {
-    // Floored to avoid a sub-pixel centre, which causes quadrant artifacts.
-    const centerX: number = Math.floor(this.centerX);
-    const centerY: number = Math.floor(this.centerY);
-    const rings: number = Math.max(1, OnixVisualization.TRAIL_RING_COUNT);
+  private createWrappingTexture(width: number, height: number, texels: Uint8Array): WebGLTexture | null {
+    const gl: WebGLRenderingContext = this.gl;
+    const texture: WebGLTexture | null = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, texels);
+    return texture;
+  }
 
-    // Far enough to cover the corners from wherever the centre sits.
-    const maxRadius: number = Math.hypot(
-      Math.max(centerX, this.width - centerX),
-      Math.max(centerY, this.height - centerY)
-    );
+  public draw(): void {
+    if (this.destroyed) return;
+    this.updateFade();
+    if (this.width <= 0 || this.height <= 0) return;
 
-    // One extra band, because the sliding offset leaves a partial ring at each
-    // end: the innermost shrinks to nothing as the offset advances and a new
-    // one opens at the rim.
-    const offset: number = this.ringPhase;
-    for (let i: number = 0; i <= rings; i++) {
-      const inner: number = Math.max(0, ((i - 1 + offset) / rings) * maxRadius);
-      const outer: number = Math.min(maxRadius, ((i + offset) / rings) * maxRadius);
-      if (outer <= inner) continue;
+    this.analyser.getByteTimeDomainData(this.dataArray);
+    this.analyser.getByteFrequencyData(this.freqArray);
+    this.analyser.getFloatFrequencyData(this.decibels);
+    for (let band: number = 0; band < BANDS; band++) this.levels[band] = readBand(this.freqArray, band, BANDS);
 
-      const across: number = ((inner + outer) * 0.5) / maxRadius;
-      const spin: number =
-        OnixVisualization.ROTATION_SPEED + OnixVisualization.RING_SHEAR * across;
-      const ripple: number =
-        Math.cos(across * TWO_PI * OnixVisualization.RIPPLE_CYCLES - this.ripplePhase)
-        * OnixVisualization.RING_RIPPLE;
-      const acceleration: number =
-        OnixVisualization.RING_ACCELERATION * across * across * across;
-      const zoom: number = OnixVisualization.ZOOM_SCALE + ripple + acceleration;
+    const due: number = this.clock.due(performance.now());
+    for (let step: number = 0; step < due; step++) {
+      this.glideWave();
+      this.easeMoment();
+      this.updateMotion();
+    }
 
-      trailCtx.save();
+    this.layStrands();
+    this.render();
+    this.renderStrands();
+  }
 
-      // Clipped before the transform, so the ring is a region of the
-      // destination rather than of the source being read.
-      trailCtx.beginPath();
-      trailCtx.arc(centerX, centerY, outer, 0, TWO_PI);
-      if (inner > 0) {
-        trailCtx.arc(centerX, centerY, inner, 0, TWO_PI, true);
+  /** Moves the ring on toward its next shape, taking a new one from the sound when it gets there. */
+  private glideWave(): void {
+    if (this.glided >= GLIDE_STEPS) {
+      this.glided = 0;
+      this.glideFrom.set(this.glideTo);
+      this.takeShape();
+    }
+
+    this.glided++;
+    const share: number = this.glided / GLIDE_STEPS;
+    for (let point: number = 0; point < POINTS; point++) {
+      const between: number = this.glideFrom[point] + (this.glideTo[point] - this.glideFrom[point]) * share;
+      this.wave[point] += (between - this.wave[point]) * GLIDE_EASE;
+    }
+
+    // The oldest is written over, which saves making a new one every step.
+    const newest: Float32Array = this.shapes.pop() ?? new Float32Array(POINTS);
+    newest.set(this.wave);
+    this.shapes.unshift(newest);
+  }
+
+  /** Reads the next shape for the ring from the sound. */
+  private takeShape(): void {
+    const samples: Uint8Array = this.dataArray;
+    if (samples.length === 0) {
+      this.glideTo.fill(0);
+      return;
+    }
+
+    const span: number = (samples.length - 1) * WAVE_PORTION;
+    const start: number = this.findStart(span);
+    const perCopy: number = POINTS / WAVE_COPIES;
+    const read: number[] = Array.from({length: perCopy}, (_: unknown, point: number): number =>
+      (joinedWaveLevel(samples, start, span, span * WAVE_ROUNDING, point / perCopy) - LEVEL_REST) * 2);
+
+    // The points also fall unevenly among the samples, which this evens out.
+    const copy: number[] = smoothRing(read, WAVE_SMOOTHING);
+
+    const near: number = Math.round(perCopy * LEAN_SHARE);
+    for (let point: number = 0; point < POINTS; point++) {
+      let lean: number = 0;
+      for (let offset: number = -near; offset <= near; offset++) lean += copy[(point + offset + perCopy) % perCopy];
+      this.glideTo[point] = copy[point % perCopy] - lean / (near * 2 + 1) * ROUNDNESS;
+    }
+  }
+
+  /** Eases the loudness at every place toward the sound, and packs the moment for the texture. */
+  private easeMoment(): void {
+    for (let place: number = 0; place < PLACES; place++) {
+      const level: number = this.levelAt(place / PLACES);
+      const ease: number = level > this.loudness[place] ? LOUDER_EASE : QUIETER_EASE;
+      this.loudness[place] += (level - this.loudness[place]) * ease;
+    }
+
+    for (let place: number = 0; place < PLACES; place++) {
+      const texel: number = place * RGBA_STRIDE;
+      // Turned with the ring, so that the grain of the swirl lines up with the strands it comes from.
+      const point: number = Math.floor((place / PLACES - this.turn + 1) * POINTS) % POINTS;
+      const height: number = BYTE_REST + this.wave[point] * BYTE_REST;
+      this.moment[texel] = Math.round(this.loudness[place] * BYTE_MAX);
+      this.moment[texel + 1] = Math.min(BYTE_MAX, Math.max(0, Math.round(height)));
+      this.moment[texel + 2] = Math.round(this.loudness[place] * (1 - this.lull) * BYTE_MAX);
+    }
+  }
+
+  /**
+   * Finds where to start the waveform from: where it comes back up through rest after its lowest point.
+   *
+   * Starting from the same part of the wave each time holds a steady note still.
+   * Otherwise it would slide round the ring by a different amount every frame.
+   * The lowest point itself would put a dent where the ends of the wave are joined.
+   *
+   * @param span - Samples in the stretch to be shown
+   * @returns Which sample
+   */
+  private findStart(span: number): number {
+    const reach: number = span * WAVE_ROUNDING;
+    // Far enough in that there are samples before it to join the ends up with.
+    const first: number = Math.ceil(span * WAVE_JOIN_SHARE);
+    const end: number = first + this.dataArray.length * START_SEARCH;
+    let start: number = first;
+    let lowest: number = Infinity;
+    for (let sample: number = first; sample < end; sample += START_STRIDE) {
+      const level: number = roundedLevel(this.dataArray, sample, reach);
+      if (level < lowest) {
+        lowest = level;
+        start = sample;
       }
-      trailCtx.clip();
-
-      trailCtx.imageSmoothingEnabled = true;
-      trailCtx.imageSmoothingQuality = 'high';
-      trailCtx.globalAlpha = 1 - fadeRate;
-      trailCtx.translate(centerX, centerY);
-      trailCtx.rotate(spin);
-      trailCtx.scale(zoom, zoom);
-      trailCtx.translate(-centerX, -centerY);
-      trailCtx.drawImage(tempCanvas, 0, 0, this.width, this.height);
-
-      trailCtx.restore();
     }
-  }
-
-  /** Fills the centre-circle point array from the current waveform. */
-  private calculateCenterCirclePoints(): void {
-    const dataArray: Uint8Array<ArrayBuffer> = this.dataArray;
-    const dataLength: number = dataArray.length;
-    const height: number = this.height;
-    const centerX: number = this.centerX;
-    const centerY: number = this.centerY;
-    const baseRadius: number = this.baseCircleRadius;
-    const numPoints: number = OnixVisualization.CENTER_CIRCLE_POINTS;
-    const sensitivityFactor: number = OnixVisualization.SENSITIVITY_FACTOR;
-    const amplitudeScale: number = height * 0.08;
-    const sampleStep: number = (dataLength * 0.25) / numPoints;
-    const cosTable: Float32Array = this.cosTable;
-    const sinTable: Float32Array = this.sinTable;
-
-    // Calculate the first sample for cross-fade blending at the seam
-    const firstDataIndex: number = 0;
-    const firstSample: number = ((dataArray[firstDataIndex] - 128) / 128) * sensitivityFactor;
-
-    // Cross-fade zone: last 15% of points blend toward the first sample
-    const crossFadeStart: number = Math.floor(numPoints * 0.85);
-
-    // Calculate points (reuse pre-allocated array)
-    for (let i: number = 0; i < numPoints; i++) {
-      const dataIndex: number = ((i * sampleStep) | 0) % dataLength;
-      let sample: number = ((dataArray[dataIndex] - 128) / 128) * sensitivityFactor;
-
-      // Cross-fade the last portion toward the first sample to eliminate seam
-      if (i >= crossFadeStart) {
-        const t: number = (i - crossFadeStart) / (numPoints - crossFadeStart);
-        sample = sample * (1 - t) + firstSample * t;
-      }
-
-      const radius: number = baseRadius + sample * amplitudeScale;
-
-      this.centerPoints[i].x = centerX + radius * cosTable[i];
-      this.centerPoints[i].y = centerY + radius * sinTable[i];
-    }
-    // Close the circle
-    this.centerPoints[numPoints] = this.centerPoints[0];
+    while (start < end && roundedLevel(this.dataArray, start, reach) < LEVEL_REST) start++;
+    return start;
   }
 
   /**
-   * Strokes the centre circle from the calculated points.
+   * Reads the loudness at a place, shared between the bands around it.
    *
-   * @param ctx - Destination context
-   * @param coreOnly - Skip the glow layer, drawing only the stroke and filament
+   * @param share - Share of the way round the ring
+   * @returns Loudness, 0 to 1
    */
-  private drawCenterCircle(ctx: CanvasRenderingContext2D, coreOnly: boolean): void {
-    const centerX: number = this.centerX;
-    const centerY: number = this.centerY;
-    const numPoints: number = OnixVisualization.CENTER_CIRCLE_POINTS;
-    const points: Array<{x: number; y: number}> = this.centerPoints;
-    const colors: Uint8Array = ONIX_COLORS_FLAT;
-
-    // Create conic gradient for the brand colors
-    // Start angle is -PI/2 (top of circle) to match point calculation which starts at angle 0 (right)
-    const gradient: CanvasGradient = ctx.createConicGradient(0, centerX, centerY);
-    const glowGradient: CanvasGradient = ctx.createConicGradient(0, centerX, centerY);
-
-    // Add color stops for each brand color
-    for (let i: number = 0; i < ONIX_COLOR_COUNT; i++) {
-      const idx: number = i * 3;
-      const r: number = colors[idx];
-      const g: number = colors[idx + 1];
-      const b: number = colors[idx + 2];
-      const stop: number = i / ONIX_COLOR_COUNT;
-
-      gradient.addColorStop(stop, `rgb(${r}, ${g}, ${b})`);
-      glowGradient.addColorStop(stop, `rgba(${r}, ${g}, ${b}, 0.6)`);
+  private levelAt(share: number): number {
+    const at: number = (share * REPEATS * BANDS) % BANDS;
+    let total: number = 0;
+    let weights: number = 0;
+    for (let band: number = Math.ceil(at - SPREAD); band <= at + SPREAD; band++) {
+      const nearness: number = 1 - Math.abs(band - at) / SPREAD;
+      const weight: number = nearness * nearness * (3 - 2 * nearness);
+      total += this.levels[(band + BANDS) % BANDS] * weight;
+      weights += weight;
     }
-    // Close the gradient loop
-    const r0: number = colors[0];
-    const g0: number = colors[1];
-    const b0: number = colors[2];
-    gradient.addColorStop(1, `rgb(${r0}, ${g0}, ${b0})`);
-    glowGradient.addColorStop(1, `rgba(${r0}, ${g0}, ${b0}, 0.6)`);
+    return total / weights;
+  }
 
-    // Build smooth closed path using the base class helper
-    const buildPath: () => void = (): void => {
-      this.buildSmoothPath(ctx, points, numPoints);
-      ctx.closePath();
-    };
+  /** Works out where every strand runs and how bright it is. */
+  private layStrands(): void {
+    const middle: number = (RING_OUTER + RING_INNER) / 2 + this.bass * RING_SWELL;
+    const weave: number = (RING_OUTER - RING_INNER) / 2 * STRAND_WEAVE;
 
-    // Draw glow layer - a wider translucent stroke with no shadow blur; the
-    // bloom pass over the trail is what spreads the light
-    if (!coreOnly) {
-      ctx.save();
-      ctx.shadowBlur = 0;
-      ctx.strokeStyle = glowGradient;
-      ctx.lineWidth = OnixVisualization.LINE_WIDTH + 3;
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-      buildPath();
-      ctx.stroke();
-      ctx.restore();
+    for (let strand: number = 0; strand < STRANDS; strand++) {
+      const shape: Float32Array = this.shapes[strand * STRAND_LAG];
+      const size: number = (LEAST_HEIGHT + (strand * HEIGHT_STEP) % HEIGHT_RANGE) * WAVE_REACH;
+      const windings: number = (LEAST_WINDINGS + strand % WINDING_CHOICES) * (strand % 2 === 0 ? 1 : -1);
+      const wound: number = this.wind * (LEAST_WIND_SPEED + WIND_SPEED_STEP * (strand % WIND_SPEED_CHOICES)) + strand * WIND_START;
+
+      for (let point: number = 0; point < POINTS; point++) {
+        const round: number = point / POINTS;
+        const height: number = shape[point] / (1 + 2 * Math.abs(shape[point]));
+        const rest: number = middle + height * size + weave * Math.sin(round * Math.PI * 2 * windings + wound);
+        const place: number = Math.floor((round + this.turn) * PLACES) % PLACES;
+        const blast: number = this.blastAt(rest);
+        this.radii[point] = rest + blast * BLAST_NUDGE;
+        this.lights[point] = STRAND_LIGHT + this.loudness[place] * STRAND_LOUD_LIGHT + blast * STRAND_BEAT_LIGHT;
+      }
+      this.mesh.setStrand(strand, this.radii, this.lights, this.turn);
     }
-
-    // Draw main stroke with gradient
-    ctx.strokeStyle = gradient;
-    ctx.lineWidth = OnixVisualization.LINE_WIDTH;
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    buildPath();
-    ctx.stroke();
-
-    // Hot filament. White rather than a lift of the stroke colour, because the
-    // core is a brand gradient rather than one hue - lifting it per channel
-    // would shift the brand colours, where a thin white line over the top
-    // reads as the tube being lit from inside and leaves them alone. Drawn
-    // source-over: the trail buffer accumulates, so an additive pass here
-    // compounds frame on frame and saturates.
-    ctx.strokeStyle = `rgba(255, 255, 255, ${OnixVisualization.FILAMENT_ALPHA})`;
-    ctx.lineWidth = OnixVisualization.FILAMENT_WIDTH;
-    buildPath();
-    ctx.stroke();
   }
 
   /**
-   * Draws a white circle in the center that pulsates to bass/kick drums.
-   * The circle radius is 0 when there's no audio, and max 1/3 of the waveform radius.
+   * Works out how strongly the last blast is felt at a distance from the middle.
+   *
+   * @param radius - The distance
+   * @returns Strength, less than 1
    */
-  private drawBassCircle(ctx: CanvasRenderingContext2D): void {
-    const frequencyData: Uint8Array<ArrayBuffer> = this.frequencyData;
-    const binCount: number = frequencyData.length;
+  private blastAt(radius: number): number {
+    const gap: number = (radius - this.front) / BLAST_WIDTH;
+    return this.force * Math.exp(-gap * gap - this.front * BLAST_FADE);
+  }
 
-    // Sample the low frequency bins (bass range ~20-150Hz)
-    // With typical 44.1kHz sample rate and 2048 FFT, each bin is ~21.5Hz
-    // So bins 1-7 cover roughly 21-150Hz (kick drum range)
-    const bassEndBin: number = Math.min(8, binCount);
-    let bassSum: number = 0;
+  /**
+   * Works out how far the last blast carries a cloud in one step.
+   *
+   * @param radius - Its distance from the middle
+   * @returns How far outward, never negative
+   */
+  private carryAt(radius: number): number {
+    const ahead: number = radius - this.front;
+    const gap: number = ahead / (ahead > 0 ? BLAST_AHEAD : BLAST_BEHIND);
+    const speed: number = (DISC_RADIUS + BLAST_REACH - this.front) * BLAST_RATE;
+    return this.force * BLAST_CARRY * speed * Math.exp(-gap * gap);
+  }
 
-    for (let i: number = 1; i < bassEndBin; i++) {
-      bassSum += frequencyData[i];
+  /** Moves everything on by a step, and starts a new moment. */
+  private updateMotion(): void {
+    this.row = (this.row + 1) % MOMENTS;
+    this.uploadMoment();
+
+    this.wind = (this.wind + WIND_RATE) % WIND_LOOP;
+    this.turn = (this.turn + COLOUR_RATE) % 1;
+    this.kick *= BEAT_KEEP;
+    this.lull *= LULL_KEEP;
+    this.front += (DISC_RADIUS + BLAST_REACH - this.front) * BLAST_RATE;
+    this.force *= FORCE_KEEP;
+    this.sinceBlast++;
+    this.white *= WHITE_KEEP;
+    this.clouds.step((distance: number): number => this.carryAt(CLOUD_START + distance));
+
+    let bass: number = 0;
+    for (let band: number = 0; band < BASS_BANDS; band++) bass += this.levels[band] / BASS_BANDS;
+    if (this.beat.hear(uncappedBass(this.decibels))) {
+      this.kick = 1;
+      if (this.sinceBlast >= BLAST_GAP_STEPS) {
+        this.sinceBlast = 0;
+        this.lull = 1;
+        this.white = Math.random() < WHITE_CHANCE ? WHITE_LIGHT : 0;
+        this.front = DISC_RADIUS;
+        this.force = LEAST_FORCE + (1 - LEAST_FORCE) * bass;
+      }
     }
 
-    // Normalize bass intensity (0-1 range)
-    const bassIntensity: number = bassSum / ((bassEndBin - 1) * 255);
+    this.bass += (bass - this.bass) * (bass > this.bass ? LOUDER_EASE : QUIETER_EASE);
+    this.disc += (DISC_REST + DISC_BASS * this.bass + DISC_BEAT * this.kick - this.disc) * DISC_EASE;
+  }
 
-    // Envelope the level rather than using it raw: fast on the way up so a kick
-    // keeps its edge, slow on the way down so the circle decays instead of
-    // flickering with every frame's bin noise.
-    const coefficient: number = bassIntensity > this.bassLevel
-      ? OnixVisualization.BASS_ATTACK
-      : OnixVisualization.BASS_RELEASE;
-    this.bassLevel += (bassIntensity - this.bassLevel) * coefficient;
+  /** Writes this moment into its row of the record. */
+  private uploadMoment(): void {
+    const gl: WebGLRenderingContext = this.gl;
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.soundTexture);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, this.row, PLACES, 1, gl.RGBA, gl.UNSIGNED_BYTE, this.moment);
+  }
 
-    // Apply the gain and calculate radius
-    // Max radius is 1/3 of the colored waveform radius
-    const maxBassRadius: number = this.baseCircleRadius / 3;
-    const bassRadius: number = this.bassLevel * maxBassRadius * OnixVisualization.BASS_GAIN;
+  /** Draws everything but the strands, applying the fade. */
+  private render(): void {
+    const gl: WebGLRenderingContext = this.gl;
+    if (!this.program) return;
 
-    if (bassRadius <= 0.5) return;
+    gl.viewport(0, 0, this.width, this.height);
+    gl.useProgram(this.program);
 
-    const centerX: number = this.centerX;
-    const centerY: number = this.centerY;
+    const location: number = gl.getAttribLocation(this.program, 'aPosition');
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.quadBuffer);
+    gl.enableVertexAttribArray(location);
+    gl.vertexAttribPointer(location, 2, gl.FLOAT, false, 0, 0);
 
-    // Fade in over the first few pixels rather than appearing at full strength
-    // the instant the radius clears the threshold.
-    const alpha: number = Math.min(1, bassRadius / OnixVisualization.BASS_FADE_IN_RADIUS);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, this.colourTexture);
 
-    ctx.save();
+    this.clouds.chart(this.cloudChart, CLOUD_REACH, THICKEST_CLOUD);
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, this.cloudTexture);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, CLOUD_COLUMNS, 1, gl.RGBA, gl.UNSIGNED_BYTE, this.cloudChart);
 
-    // No shadow on any pass: the falloff below is what makes the circle glow.
-    ctx.shadowBlur = 0;
+    gl.uniform1i(this.uniforms['uSound'], 0);
+    gl.uniform1i(this.uniforms['uClouds'], 2);
+    gl.uniform1i(this.uniforms['uColours'], 1);
+    gl.uniform2f(this.uniforms['uSize'], this.width, this.height);
+    gl.uniform1f(this.uniforms['uNow'], (this.row + 1) / MOMENTS);
+    gl.uniform1f(this.uniforms['uTurn'], this.turn);
+    gl.uniform1f(this.uniforms['uDisc'], DISC_RADIUS * this.disc);
+    gl.uniform1f(this.uniforms['uBass'], this.bass);
+    gl.uniform1f(this.uniforms['uFront'], this.front);
+    gl.uniform1f(this.uniforms['uForce'], this.force);
+    gl.uniform1f(this.uniforms['uSince'], this.sinceBlast);
+    gl.uniform1f(this.uniforms['uWhite'], this.white);
+    gl.uniform1f(this.uniforms['uAlpha'], 1 - this.fadeAlpha);
 
-    // Radial fill: solid to the core stop, then falling off. A flat disc reads
-    // as a sticker in a scene where everything else emits; the falloff makes it
-    // a light source instead. The black outline it used to carry is gone with
-    // it - it was the one element in the scene absorbing light rather than
-    // giving any.
-    const fill: CanvasGradient = ctx.createRadialGradient(
-      centerX, centerY, 0, centerX, centerY, bassRadius
-    );
-    fill.addColorStop(0, `rgba(255, 255, 255, ${alpha})`);
-    fill.addColorStop(OnixVisualization.BASS_CORE_STOP, `rgba(255, 255, 255, ${alpha})`);
-    fill.addColorStop(1, `rgba(255, 255, 255, ${OnixVisualization.BASS_EDGE_ALPHA * alpha})`);
+    gl.drawArrays(gl.TRIANGLES, 0, 6);
+  }
 
-    ctx.beginPath();
-    ctx.arc(centerX, centerY, bassRadius, 0, TWO_PI);
-    ctx.fillStyle = fill;
-    ctx.fill();
+  /** Draws the strands over the rest. */
+  private renderStrands(): void {
+    const gl: WebGLRenderingContext = this.gl;
+    if (!this.strandProgram) return;
 
-    // Crisp rim over the falloff, so it still reads as a ring rather than a
-    // soft blob.
-    ctx.strokeStyle = `rgba(255, 255, 255, ${alpha})`;
-    ctx.lineWidth = OnixVisualization.LINE_WIDTH;
-    ctx.stroke();
+    gl.useProgram(this.strandProgram);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.strandBuffer);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.mesh.vertices);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.strandIndices);
+    this.pointAttribute('aPosition', 2, 0);
+    this.pointAttribute('aPlace', 2, 2);
+    this.pointAttribute('aLight', 1, CORNER_LIGHT);
 
-    ctx.restore();
+    gl.uniform1i(this.strandUniforms['uColours'], 1);
+    gl.uniform2f(this.strandUniforms['uSize'], this.width, this.height);
+    gl.uniform1f(this.strandUniforms['uAlpha'], 1 - this.fadeAlpha);
+
+    // Adds the light underneath to the light on top as the shader's own exposure would have.
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_COLOR);
+    gl.drawElements(gl.TRIANGLES, this.mesh.indices.length, gl.UNSIGNED_SHORT, 0);
+    gl.disable(gl.BLEND);
+  }
+
+  /**
+   * Tells the strand shader where in the buffer to find one of its attributes.
+   *
+   * @param name - Name of the attribute
+   * @param size - Floats in it
+   * @param offset - Floats before it in each corner
+   */
+  private pointAttribute(name: string, size: number, offset: number): void {
+    const gl: WebGLRenderingContext = this.gl;
+    if (!this.strandProgram) return;
+
+    const location: number = gl.getAttribLocation(this.strandProgram, name);
+    gl.enableVertexAttribArray(location);
+    gl.vertexAttribPointer(location, size, gl.FLOAT, false, CORNER_FLOATS * FLOAT_BYTES, offset * FLOAT_BYTES);
   }
 
   public override destroy(): void {
-    this.trailCanvas = null;
-    this.trailCtx = null;
-    this.tempCanvas = null;
-    this.tempCtx = null;
-    this.bloom = null;
+    this.destroyed = true;
+    const gl: WebGLRenderingContext = this.gl;
+    if (this.soundTexture) gl.deleteTexture(this.soundTexture);
+    if (this.colourTexture) gl.deleteTexture(this.colourTexture);
+    if (this.cloudTexture) gl.deleteTexture(this.cloudTexture);
+    if (this.quadBuffer) gl.deleteBuffer(this.quadBuffer);
+    if (this.strandBuffer) gl.deleteBuffer(this.strandBuffer);
+    if (this.strandIndices) gl.deleteBuffer(this.strandIndices);
+    if (this.program) gl.deleteProgram(this.program);
+    if (this.strandProgram) gl.deleteProgram(this.strandProgram);
+    this.soundTexture = null;
+    this.colourTexture = null;
+    this.cloudTexture = null;
+    this.quadBuffer = null;
+    this.strandBuffer = null;
+    this.strandIndices = null;
+    this.program = null;
+    this.strandProgram = null;
+    super.destroy();
   }
 }

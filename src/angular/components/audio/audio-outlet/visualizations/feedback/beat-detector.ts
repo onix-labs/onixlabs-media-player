@@ -35,7 +35,16 @@ export class BeatDetector {
   public update(bins: Uint8Array): boolean {
     let bass: number = 0;
     for (let band: number = 0; band < BASS_BANDS; band++) bass += readBand(bins, band, BANDS) / BASS_BANDS;
+    return this.hear(bass);
+  }
 
+  /**
+   * Listens for one step, to bass that has already been measured.
+   *
+   * @param bass - Loudness of the bass, 0 in silence and about 1 at its loudest
+   * @returns Whether a beat landed
+   */
+  public hear(bass: number): boolean {
     this.sinceBeat++;
     this.low = Math.min(this.low + LOW_POINT_CREEP, bass);
     if (bass - this.low <= BEAT_RISE || this.sinceBeat < BEAT_GAP_STEPS) return false;
