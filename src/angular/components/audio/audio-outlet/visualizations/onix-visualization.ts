@@ -5,14 +5,16 @@
  * between them. Here the disc is white on black, and everything keeps the logo's
  * proportions, so it is still the logo however hard the music plays it.
  *
- * - The ring is made of slices, as Reactor's are. The whole range of pitch runs
- *   round it, twice, and there is a slice wherever a pitch stands out from those
- *   around it. They are stamped on the ring many times a second, and
- *   keep their shape after that: they shoot out past the ring, further the more
- *   the pitch stands out, then turn, soften and bleed away under the next.
+ * - The ring is a stack of three tiers, as Reactor's are, and each listens to a part
+ *   of the spectrum of its own: bass on the inside, then the middle, and treble on
+ *   the outside. A slice shoots out from its tier toward the next wherever a pitch is
+ *   struck: wide and short for bass, narrow and tall for treble, and never quite
+ *   the same twice. They are stamped many times a second, and keep their shape
+ *   after that as they turn, soften and bleed away under the next. Each tier turns
+ *   at a pace of its own.
  * - Sound streams off the outside of the ring and is swept into a swirl. Each
- *   part of the spectrum leaves from its own place, the bass and treble twice
- *   round, so the bass makes two broad arms.
+ *   part of the spectrum leaves from its own place, the bass and treble three
+ *   times round, so the bass makes three broad arms.
  * - The disc swells with the bass and jumps on every beat. Now and then, a beat
  *   goes off in it like a bomb. The blast runs outward, fast and then slowing. It lights and nudges the ring,
  *   then carries the clouds away with it in a bright shell. They never come back:
@@ -35,12 +37,16 @@ import {CloudDrift} from './feedback/cloud-drift';
 import {WAVE_JOIN_SHARE, joinedWaveLevel} from './feedback/joined-wave-level';
 import {linkProgram} from './feedback/link-program';
 import {readBand} from './feedback/read-band';
+import {PitchHits} from './feedback/pitch-hits';
+import {pitchSeats} from './feedback/pitch-seats';
+import type {PitchSeat} from './feedback/pitch-seats';
 import {ringSlices} from './feedback/ring-slices';
 import {roundedLevel} from './feedback/rounded-level';
 import {smoothRing} from './feedback/smooth-ring';
-import {spectrumPeaks} from './feedback/spectrum-peaks';
 import {uncappedBass} from './feedback/uncapped-bass';
 import {StepClock} from './feedback/step-clock';
+import {StruckSlices} from './feedback/struck-slices';
+import type {RingSlice} from './feedback/struck-slices';
 import {WebGLVisualization, VisualizationConfig} from './visualization';
 import {ONIX_COLORS_FLAT, ONIX_COLOR_COUNT} from './visualization-constants';
 
@@ -64,25 +70,66 @@ const DISC_REST: number = 0.7;
 const DISC_BASS: number = 0.14;
 const DISC_BEAT: number = 0.16;
 
-/** Points round the ring, a power of two so that the texture can wrap. */
+/** Points round the ring that the waveform is followed at. */
 const POINTS: number = 512;
 
-/** Stamps of slices kept: a power of two so that the texture can wrap, and enough that each has gone before it is written over. */
-const STAMPS: number = 32;
+/** Points round the ring in a stamp of slices, enough for the narrowest: a power of two so that the texture can wrap. */
+const SLICE_POINTS: number = 1024;
 
-/** Bands of pitch in each half of the ring, and how far one has to stand out to make a slice. */
-const SLICE_BANDS: number = 64;
-const SLICE_HEIGHT: number = 0.015;
+/** Stamps of slices kept: a power of two so that the texture can wrap, and enough that each has gone before it is written over. */
+const STAMPS: number = 64;
+
+/**
+ * Pitches that each tier of the ring listens to: the bass on the inside, up to about 300 Hz, then the middle, up to about 2 kHz, and the treble on the outside.
+ *
+ * They are laid round their tier as often as the clouds are. The fewer there are, the wider the slices.
+ */
+const TIER_PITCHES: readonly number[] = [4, 8, 15];
+const TIERS: number = TIER_PITCHES.length;
+
+/** Rows of the texture given to the tiers of each stamp: a power of two so that the texture can wrap. */
+const TIER_ROWS: number = 8;
+
+/** How many times wider the lowest pitch of a tier is than its highest. */
+const WIDEST_PITCH: number = 1.6;
+
+/** How tall the slices of each tier are, the tallest that can be told being 1, and how many tiers that reaches over. */
+const TIER_TALLNESS: readonly number[] = [0.55, 0.75, 1];
+const TIER_OVERLAP: number = 2;
+
+/** Room for the tiers, counted in tiers, which leaves some for the slices of the last to reach out into. */
+const TIER_ROOM: number = TIERS + TIER_OVERLAP - 1;
+
+/** Height of the innermost tier, against what it would be were they all the same. The rest grow taller outward. */
+const FIRST_TIER: number = 0.7;
+
+/** How far each tier's colours are turned from those of the tier inside it, which sweeps them the way the clouds go. */
+const TIER_SWEEP: number = 0.035;
+
+/** How fast each tier turns under its pitches, every other one backward, and the turns each step that a speed of 1 makes. No two alike, so the tiers never line up the same way twice. */
+const TIER_SPEEDS: readonly number[] = [7, 10, 12];
+const TIER_SPIN: number = 0.00005;
 
 /** Radius of the corners of a slice, and how far from an edge, in radians, its texture can measure. */
-const SLICE_CORNER: number = 0.022;
+const SLICE_CORNER: number = 0.018;
 const SLICE_SPAN: number = 0.06;
 
-/** How far the tallest slice reaches beyond the ring. */
+/** How far the slices of the outermost tier reach beyond the solid part of the ring. */
 const SLICE_REACH: number = 0.25;
+
+/** How far the light of an edge reaches to either side. */
+const EDGE_REACH: number = 0.02;
+
+/** Height of all that room. */
+const TIERS_HEIGHT: number = RING_OUTER - RING_INNER + SLICE_REACH;
 
 /** How much of the cloud behind it a slice hides, so that it still shows against bright ones. */
 const SLICE_SHADE: number = 1.5;
+
+/** Share of the clouds let through behind the inner tiers, and where they begin to come up to full and get there, against the height of the tiers. */
+const TIER_SHADE: number = 0.12;
+const SHADE_START: number = 0.4;
+const SHADE_END: number = 1.3;
 
 /** How far the ring grows at full bass. */
 const RING_SWELL: number = 0.02;
@@ -112,25 +159,28 @@ const STEP_INTERVAL_MS: number = 1000 / 60;
 const COLOUR_RATE: number = 0.0004;
 
 /** Steps a stamp takes to come up, to shoot out to its full height, and to bleed away altogether. */
-const STAMP_RISE: number = 9;
-const STAMP_SHOOT: number = 22;
-const STAMP_LIFE: number = 128;
+const STAMP_RISE: number = 5;
+const STAMP_SHOOT: number = 18;
+const STAMP_LIFE: number = 96;
 
 /** Steps between stamps, few enough that they run together, and how many can be seen at once. */
 const STAMP_WAIT: number = 3;
 const STAMPS_SEEN: number = Math.ceil(STAMP_LIFE / STAMP_WAIT);
 
 /** Light in each stamp. Little, as many lie on top of one another. */
-const STAMP_LIGHT: number = 0.11;
-const STAMP_EDGE_LIGHT: number = 0.15;
+const STAMP_LIGHT: number = 0.4;
+const STAMP_EDGE_LIGHT: number = 0.24;
+
+/** How steeply a stamp fades. Any slower and the beats would run into one another. */
+const STAMP_FADE: number = 1.7;
 
 /** How much of the clouds behind each stamp hides. */
-const STAMP_COVER: number = 0.25;
+const STAMP_COVER: number = 0.55;
 
 /** Turns a stamp makes against the ring each step, and how much of the ring's width it has drawn in by, and how soft it is, by the end. */
 const STAMP_TURN: number = 0.0003;
 const STAMP_CLIMB: number = 0.55;
-const STAMP_BLUR: number = 0.045;
+const STAMP_BLUR: number = 0.03;
 
 /** How far a blast runs beyond the disc in the end, and the share of what is left that it covers each step. */
 const BLAST_REACH: number = 1.7;
@@ -202,7 +252,7 @@ const MOMENTS: number = 256;
 
 /** Bands of the spectrum, and how many times they are laid round the ring. */
 const BANDS: number = 16;
-const REPEATS: number = 2;
+const REPEATS: number = 3;
 
 /** Bands either side of a place that its loudness is spread over, so that the swirl has no hard edges. */
 const SPREAD: number = 1.6;
@@ -273,7 +323,7 @@ uniform float uNow;
 uniform float uTurn;
 uniform float uDisc;
 uniform float uBass;
-/* How far each point is inside a slice, and how strong the slice is: round the ring across, a stamp to each row. */
+/* How far each point is inside a slice, and how strong the slice is: round the ring across, a tier to each row and a group of rows to each stamp. */
 uniform sampler2D uSlices;
 /* Row of the last stamp, and the steps since it was made. The others came before it at even steps. */
 uniform float uStamp;
@@ -306,26 +356,44 @@ vec3 exposed(vec3 light) {
   return 1.0 - exp(-light * 1.5);
 }
 
-/* One stamp of slices: how much of it there is here, and how much of its bright edge. */
-vec2 slicesIn(float row, float age, float place, float away, float middle, float pixel) {
+/* Which tier a distance beyond the inner edge falls in, and how far through it, as one number. */
+float tierAt(float beyond) {
+  float share = max(beyond, 0.0) / ${TIERS_HEIGHT.toFixed(4)};
+  return ${TIER_ROOM.toFixed(1)} * 2.0 * share / (${FIRST_TIER.toFixed(4)} + sqrt(${(FIRST_TIER * FIRST_TIER).toFixed(4)} + 4.0 * ${(1 - FIRST_TIER).toFixed(4)} * share));
+}
+
+/* Distance beyond the inner edge at which a tier starts. */
+float tierStart(float tier) {
+  float share = tier / ${TIER_ROOM.toFixed(1)};
+  return ${TIERS_HEIGHT.toFixed(4)} * share * (${FIRST_TIER.toFixed(4)} + ${(1 - FIRST_TIER).toFixed(4)} * share);
+}
+
+/* One stamp of slices in one tier: how much of it there is here, and how much of its bright edge. */
+vec2 slicesIn(float stamp, float age, float place, float tier, float away, float edgeOfRing, float pixel) {
   float share = age / ${STAMP_LIFE.toFixed(1)};
-  vec4 texel = texture2D(uSlices, vec2(place - age * ${STAMP_TURN.toFixed(6)}, (row + 0.5) / ${STAMPS.toFixed(1)}));
-  /* Distance outside the slice's sides, and outside the ring. The inner edge climbs toward the outer, as Reactor's do. */
+  float drift = age * ${STAMP_TURN.toFixed(6)} * (mod(tier, 2.0) * 2.0 - 1.0);
+  float row = (stamp * ${TIER_ROWS.toFixed(1)} + tier + 0.5) / ${(STAMPS * TIER_ROWS).toFixed(1)};
+  vec4 texel = texture2D(uSlices, vec2(place + drift, row));
+  /* Most of the ring is empty most of the time, and this is as far as the light of an edge reaches. */
+  if (texel.g == 0.0 || texel.r < ${(LEVEL_REST - EDGE_REACH / SLICE_SPAN / RING_INNER / 2).toFixed(4)}) return vec2(0.0);
+  /* Distance outside the slice's sides, and outside its tier. The inner edge climbs toward the outer, as Reactor's do. */
   float side = -(texel.r * 255.0 - 128.0) / 128.0 * ${SLICE_SPAN.toFixed(4)} * away;
-  float halfWidth = (OUTER - INNER) * 0.5;
-  float inner = middle - halfWidth + halfWidth * 2.0 * share * ${STAMP_CLIMB.toFixed(4)};
+  float inner = edgeOfRing + tierStart(tier);
+  float height = tierStart(tier + texel.b * ${TIER_OVERLAP.toFixed(1)}) - tierStart(tier);
   float shot = 1.0 - min(age / ${STAMP_SHOOT.toFixed(1)}, 1.0);
-  float outer = middle + halfWidth + pow(texel.b, 1.4) * ${SLICE_REACH.toFixed(4)} * (1.0 - shot * shot * shot);
-  float across = max(inner - away, away - outer);
+  float top = inner + height * (1.0 - shot * shot * shot);
+  float bottom = inner + height * share * ${STAMP_CLIMB.toFixed(4)};
+  float across = max(bottom - away, away - top);
   vec2 corner = vec2(side, across) + ${SLICE_CORNER.toFixed(4)};
   float outside = length(max(corner, 0.0)) + min(max(corner.x, corner.y), 0.0) - ${SLICE_CORNER.toFixed(4)};
 
   float soft = pixel + share * ${STAMP_BLUR.toFixed(4)};
   /* Softened inward only. Spilling out, it would meet the next slice at a hard line, where the height changes. */
   float body = smoothstep(pixel, pixel - soft * 2.0, outside);
-  float edge = pixel * 1.2 / (abs(outside) + soft) * smoothstep(0.02, 0.0, abs(outside));
-  float left = 1.0 - share;
-  float light = smoothstep(0.0, ${STAMP_RISE.toFixed(1)}, age) * pow(left, 1.5);
+  /* Brighter toward the outside, which rounds them. */
+  body *= 0.7 + 0.5 * clamp((away - inner) / max(height, 0.01), 0.0, 1.0);
+  float edge = pixel * 1.2 / (abs(outside) + soft) * smoothstep(${EDGE_REACH.toFixed(4)}, 0.0, abs(outside));
+  float light = smoothstep(0.0, ${STAMP_RISE.toFixed(1)}, age) * pow(1.0 - share, ${STAMP_FADE.toFixed(1)});
   return vec2(body, edge) * texel.g * light;
 }
 
@@ -378,15 +446,21 @@ void main() {
 
   /* The slices, stamp upon stamp. */
   float cover = 0.0;
-  if (away > middle - halfWidth - 0.06 && away < middle + halfWidth + ${(SLICE_REACH + STAMP_BLUR).toFixed(4)}) {
-    /* Brighter toward the outside, which rounds them. */
-    float shade = 0.75 + 0.5 * min((away - middle) / halfWidth, 1.0);
+  float within = away - middle + halfWidth;
+  if (within > 0.0 && within < ${TIERS_HEIGHT.toFixed(4)}) {
+    float tier = floor(tierAt(within));
     float glow = 0.8 + 0.4 * sound.x + 1.4 * uShock;
-    for (int i = 0; i < ${STAMPS_SEEN}; i++) {
-      float age = min(uStampAge + float(i) * ${STAMP_WAIT.toFixed(1)}, ${STAMP_LIFE.toFixed(1)});
-      vec2 slice = slicesIn(uStamp - float(i), age, place - uTurn, away, middle, pixel);
-      cover += slice.x * ${STAMP_COVER.toFixed(4)};
-      light += tint * slice.x * shade * glow * ${STAMP_LIGHT.toFixed(4)} + (tint + 0.25) * slice.y * ${STAMP_EDGE_LIGHT.toFixed(4)};
+    /* This tier, and those inside it whose slices reach out this far. */
+    for (int below = 0; below < ${TIER_OVERLAP}; below++) {
+      float from = tier - float(below);
+      if (from < 0.0 || from > ${(TIERS - 1).toFixed(1)}) continue;
+      vec3 stained = brand(place - uTurn - from * ${TIER_SWEEP.toFixed(4)});
+      for (int i = 0; i < ${STAMPS_SEEN}; i++) {
+        float age = min(uStampAge + float(i) * ${STAMP_WAIT.toFixed(1)}, ${STAMP_LIFE.toFixed(1)});
+        vec2 slice = slicesIn(uStamp - float(i), age, place - uTurn, from, away, away - within, pixel);
+        cover += slice.x * ${STAMP_COVER.toFixed(4)};
+        light += stained * slice.x * glow * ${STAMP_LIGHT.toFixed(4)} + (stained + 0.25) * slice.y * ${STAMP_EDGE_LIGHT.toFixed(4)};
+      }
     }
   }
 
@@ -399,7 +473,8 @@ void main() {
     float grain = 0.65 + 0.9 * then.y + 5.0 * then.y * then.y;
     float stream = then.z * then.z * grain * exp(-ago * 0.006 - beyond * 0.5) * smoothstep(0.0, 0.09, beyond);
     stream *= smoothstep(${(MOMENTS - 4).toFixed(1)}, ${(MOMENTS * 0.6).toFixed(1)}, ago);
-    light += brand(swept - uTurn) * stream * 2.6 * sqrt(cloud.y) * exp(-min(cover, 1.0) * ${SLICE_SHADE.toFixed(4)});
+    light += brand(swept - uTurn) * stream * 2.6 * sqrt(cloud.y) * exp(-min(cover, 1.0) * ${SLICE_SHADE.toFixed(4)})
+      * mix(${TIER_SHADE.toFixed(4)}, 1.0, smoothstep(${(TIERS_HEIGHT * SHADE_START).toFixed(4)}, ${(TIERS_HEIGHT * SHADE_END).toFixed(4)}, away - middle + halfWidth));
 
     /* The wake of a white-hot blast, which reaches as far as the cloud given off when it went off.
        It fills the wake to begin with and then draws up behind the front, as a flat white would fade through a dull grey. */
@@ -455,8 +530,14 @@ export class OnixVisualization extends WebGLVisualization {
   /** One stamp of slices, ready for the texture. */
   private readonly slices: Uint8Array<ArrayBuffer>;
 
-  /** How far the pitch at each point stands out in the stamp being made. */
-  private readonly stamped: Float32Array = new Float32Array(POINTS);
+  /** Hear each pitch of each tier being struck, and make slices of it. */
+  private readonly hits: readonly PitchHits[] = TIER_PITCHES.map((pitches: number, tier: number): PitchHits =>
+    new PitchHits(pitches, tier * pitches, TIERS * pitches));
+  private readonly struck: readonly StruckSlices[] = TIER_PITCHES.map((pitches: number, tier: number): StruckSlices =>
+    new StruckSlices(pitchSeats(pitches, WIDEST_PITCH, 1).map((seat: PitchSeat): PitchSeat => ({...seat, tallness: TIER_TALLNESS[tier]})), REPEATS));
+
+  /** How far each tier has turned under its pitches. */
+  private readonly spins: number[] = new Array<number>(TIERS).fill(0);
 
   /** Row of the last stamp, and the steps since it was made. */
   private stamp: number = 0;
@@ -518,7 +599,7 @@ export class OnixVisualization extends WebGLVisualization {
     this.freqArray = new Uint8Array(this.analyser.frequencyBinCount) as Uint8Array<ArrayBuffer>;
     this.decibels = new Float32Array(this.analyser.frequencyBinCount) as Float32Array<ArrayBuffer>;
     this.moment = new Uint8Array(PLACES * RGBA_STRIDE) as Uint8Array<ArrayBuffer>;
-    this.slices = new Uint8Array(POINTS * RGBA_STRIDE) as Uint8Array<ArrayBuffer>;
+    this.slices = new Uint8Array(SLICE_POINTS * TIERS * RGBA_STRIDE) as Uint8Array<ArrayBuffer>;
     this.cloudChart = new Uint8Array(CLOUD_COLUMNS * RGBA_STRIDE) as Uint8Array<ArrayBuffer>;
     this.initGL();
   }
@@ -551,7 +632,7 @@ export class OnixVisualization extends WebGLVisualization {
     }
     this.colourTexture = this.createWrappingTexture(ONIX_COLOR_COUNT, 1, colours);
 
-    this.sliceTexture = this.createWrappingTexture(POINTS, STAMPS, new Uint8Array(POINTS * STAMPS * RGBA_STRIDE));
+    this.sliceTexture = this.createWrappingTexture(SLICE_POINTS, STAMPS * TIER_ROWS, new Uint8Array(SLICE_POINTS * STAMPS * TIER_ROWS * RGBA_STRIDE));
 
     this.cloudTexture = this.createWrappingTexture(CLOUD_COLUMNS, 1, this.cloudChart);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
@@ -763,30 +844,24 @@ export class OnixVisualization extends WebGLVisualization {
 
   /** Ages the slices on the ring, and stamps new ones when they are due. */
   private ageStamps(): void {
+    const tiers: RingSlice[][] = this.struck.map((struck: StruckSlices, tier: number): RingSlice[] => struck.step(this.hits[tier].hear(this.decibels)));
+    TIER_SPEEDS.forEach((speed: number, tier: number): void => {
+      this.spins[tier] = (this.spins[tier] + (tier % 2 === 0 ? speed : -speed) * TIER_SPIN) % 1;
+    });
     this.stampAge++;
     if (this.stampAge < STAMP_WAIT) return;
 
     this.stampAge = 0;
     this.stamp = (this.stamp + 1) % STAMPS;
-    this.readPitches();
-    ringSlices(this.stamped, SLICE_HEIGHT, SLICE_SPAN, this.slices);
+    const rowBytes: number = SLICE_POINTS * RGBA_STRIDE;
+    tiers.forEach((slices: RingSlice[], tier: number): void => {
+      ringSlices(slices, this.turn + this.spins[tier], SLICE_SPAN, this.slices.subarray(tier * rowBytes, (tier + 1) * rowBytes));
+    });
 
     const gl: WebGLRenderingContext = this.gl;
     gl.activeTexture(gl.TEXTURE3);
     gl.bindTexture(gl.TEXTURE_2D, this.sliceTexture);
-    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, this.stamp, POINTS, 1, gl.RGBA, gl.UNSIGNED_BYTE, this.slices);
-  }
-
-  /** Works out how far the pitch at each point round the ring stands out, for the next stamp. */
-  private readPitches(): void {
-    const peaks: number[] = spectrumPeaks(this.decibels, SLICE_BANDS);
-    for (let point: number = 0; point < POINTS; point++) {
-      // Set against the turn of the ring, so that a slice lands where the clouds of the same pitch leave it.
-      const at: number = ((point / POINTS + this.turn) * REPEATS * SLICE_BANDS) % SLICE_BANDS;
-      const band: number = Math.floor(at);
-      const share: number = at - band;
-      this.stamped[point] = peaks[band] + (peaks[(band + 1) % SLICE_BANDS] - peaks[band]) * share;
-    }
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, this.stamp * TIER_ROWS, SLICE_POINTS, TIERS, gl.RGBA, gl.UNSIGNED_BYTE, this.slices);
   }
 
   /** Writes this moment into its row of the record. */

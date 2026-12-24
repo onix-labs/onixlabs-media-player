@@ -47,16 +47,20 @@ const STRIDE: number = 4;
 /** Columns in the chart of the clouds. */
 const CLOUD_COLUMNS: number = 512;
 
-/** Points round the ring, and stamps of slices kept. */
-const POINTS: number = 512;
+/** Points round the ring in a stamp of slices, and stamps kept. */
+const POINTS: number = 1024;
 const STAMPS: number = 64;
 
+/** Tiers of the ring, and rows of the texture given to them in each stamp. */
+const TIERS: number = 3;
+const TIER_ROWS: number = 8;
+
 /** Steps a stamp lasts, and the steps between two. */
-const STAMP_LIFE: number = 128;
+const STAMP_LIFE: number = 96;
 const STAMP_WAIT: number = 3;
 
 /** Radius of the disc at full size: the logo's proportion of the ring's outer edge. */
-const DISC_RADIUS: number = 0.62 * 0.4286;
+const DISC_RADIUS: number = 0.64 * 0.4286;
 
 /** Least steps between blasts, which is ten seconds, and steps between the beats in these tests. */
 const BLAST_GAP: number = 600;
@@ -108,17 +112,18 @@ describe('OnixVisualization', (): void => {
 
   const loudness: () => number[] = (): number[] => channel(0);
 
-  /** How far inside a slice each point round the ring is, 0 being an edge. */
-  function insides(): number[] {
+  /** One channel of the latest slices, at every point round one tier or, one after another, all of them. */
+  function sliced(offset: number, tier?: number): number[] {
     const texels: Uint8Array = lastUpload(gl, 3).args[8] as Uint8Array;
-    return Array.from({length: POINTS}, (_: unknown, point: number): number => texels[point * STRIDE] - 128);
+    const all: number[] = Array.from({length: POINTS * TIERS}, (_: unknown, point: number): number => texels[point * STRIDE + offset]);
+    return tier === undefined ? all : all.slice(tier * POINTS, (tier + 1) * POINTS);
   }
 
-  /** Strength of the slice nearest each point round the ring. */
-  function strengths(): number[] {
-    const texels: Uint8Array = lastUpload(gl, 3).args[8] as Uint8Array;
-    return Array.from({length: POINTS}, (_: unknown, point: number): number => texels[point * STRIDE + 1]);
-  }
+  /** How far inside a slice each point is, 0 being an edge. */
+  const insides: (tier?: number) => number[] = (tier?: number): number[] => sliced(0, tier).map((inside: number): number => inside - 128);
+
+  /** Strength of the slice nearest each point. */
+  const strengths: (tier?: number) => number[] = (tier?: number): number[] => sliced(1, tier);
 
   beforeEach((): void => {
     clock = installFakeClock();
@@ -166,7 +171,7 @@ describe('OnixVisualization', (): void => {
       create();
 
       const sources: string[] = gl.callsTo('shaderSource').map((call: RecordedCall): string => call.args[1] as string);
-      expect(sources[1]).toContain('const float OUTER = 0.6200;');
+      expect(sources[1]).toContain('const float OUTER = 0.6400;');
       for (const source of sources) expect(source).not.toMatch(/undefined|NaN/);
     });
 
@@ -272,15 +277,15 @@ describe('OnixVisualization', (): void => {
       expect(new Set(loudness())).toEqual(new Set([0]));
     });
 
-    it('puts the bass in two places, opposite each other', (): void => {
+    it('puts the bass in three places, evenly spaced', (): void => {
       analyser.spectrum = BASS_HEAVY_SPECTRUM;
 
       play(createPlaying(), 60);
 
       expect(loudness()[0]).toBeGreaterThan(100);
-      expect(loudness()[PLACES / 2]).toBe(loudness()[0]);
+      for (const copy of [1, 2]) expect(Math.abs(loudness()[Math.round(PLACES * copy / 3)] - loudness()[0])).toBeLessThan(10);
       // Three quarters of the way up the spectrum.
-      expect(loudness()[PLACES * 3 / 8]).toBe(0);
+      expect(loudness()[PLACES / 4]).toBe(0);
     });
 
     it('fades from place to place, with no hard edge even where the treble meets the bass', (): void => {
@@ -312,18 +317,35 @@ describe('OnixVisualization', (): void => {
   });
 
   describe('slices', (): void => {
-    /** Bins of the spectrum that a bass, a middle and a treble note fall in. */
-    const NOTES: readonly number[] = [6, 40, 300];
+    /** A bin of the spectrum in the range of each tier, from the bass up. */
+    const NOTES: readonly number[] = [5, 40, 400];
 
     /** Even sound with notes standing out from it. */
     function notes(bins: readonly number[], height: number = 60): AnalyserFill {
       return (bin: number): number => 120 + (bins.includes(bin) ? height : 0);
     }
 
-    /** How many slices there are round the ring. */
-    function slices(): number {
-      const round: number[] = insides();
-      return round.filter((inside: number, point: number): boolean => inside <= 0 && round[(point + 1) % POINTS] > 0).length;
+    /** Plays even sound for long enough to be used to it, and then strikes some notes. */
+    function strike(bins: readonly number[], height?: number): OnixVisualization {
+      const viz: OnixVisualization = createPlaying();
+      analyser.spectrum = notes([]);
+      play(viz, 400);
+      analyser.spectrum = notes(bins, height);
+      play(viz, STAMP_WAIT);
+      return viz;
+    }
+
+    /** The strongest point there is in a tier. */
+    function strongest(tier: number): {place: number; strength: number; tallness: number} {
+      const round: number[] = strengths(tier);
+      const lit: number[] = insides(tier).map((inside: number, point: number): number => inside > 0 ? round[point] : 0);
+      const place: number = lit.indexOf(Math.max(...lit));
+      return {place, strength: lit[place], tallness: sliced(2, tier)[place]};
+    }
+
+    /** How many points of a tier are inside a slice. */
+    function covered(tier?: number): number {
+      return insides(tier).filter((inside: number): boolean => inside > 0).length;
     }
 
     /** The steps at which slices were stamped, over a number of them. */
@@ -340,73 +362,73 @@ describe('OnixVisualization', (): void => {
     it('are not there in silence', (): void => {
       play(createPlaying(), 60);
 
-      expect(slices()).toBe(0);
       expect(new Set(strengths())).toEqual(new Set([0]));
     });
 
-    it('show bass, middle and treble alike, twice round', (): void => {
+    it.each([0, 1, 2])('stand on tier %d for a note in its own part of the spectrum, and on no other', (tier: number): void => {
+      strike([NOTES[tier]]);
+
+      expect([0, 1, 2].filter((other: number): boolean => covered(other) > 0)).toEqual([tier]);
+    });
+
+    it('are wide and short for bass, and narrow and tall for treble', (): void => {
+      vi.spyOn(Math, 'random').mockReturnValue(0.5);
+      strike(NOTES);
+
+      for (let tier: number = 1; tier < TIERS; tier++) {
+        expect(covered(tier)).toBeLessThan(covered(tier - 1) * 0.85);
+        expect(strongest(tier).tallness).toBeGreaterThan(strongest(tier - 1).tallness);
+      }
+    });
+
+    it('are never quite the same twice', (): void => {
+      strike(NOTES);
+      const first: number[] = insides();
+      strike(NOTES);
+
+      expect(insides()).not.toEqual(first);
+    });
+
+    it('are stronger and taller for notes that are struck harder', (): void => {
+      vi.spyOn(Math, 'random').mockReturnValue(0.5);
+      strike([400], 15);
+      const soft: {strength: number; tallness: number} = strongest(2);
+      strike([400], 60);
+      const hard: {strength: number; tallness: number} = strongest(2);
+
+      expect(hard.strength).toBeGreaterThan(soft.strength * 1.5);
+      expect(hard.tallness).toBeGreaterThan(soft.tallness * 1.2);
+    });
+
+    it('go again under a note that is only held', (): void => {
+      const viz: OnixVisualization = strike(NOTES);
+      expect(covered()).toBeGreaterThan(0);
+      play(viz, 400);
+
+      expect(covered()).toBe(0);
+    });
+
+    it('turn at a different pace in every tier', (): void => {
+      vi.spyOn(Math, 'random').mockReturnValue(0.5);
+      const viz: OnixVisualization = strike(NOTES);
+      const places: () => number[] = (): number[] => [0, 1, 2].map((tier: number): number => strongest(tier).place);
+      const before: number[] = places();
+      analyser.spectrum = notes([]);
+      play(viz, 402);
       analyser.spectrum = notes(NOTES);
-
-      play(createPlaying(), 1);
-
-      expect(slices()).toBe(NOTES.length * 2);
-      const round: number[] = insides();
-      for (let point: number = 0; point < POINTS / 2; point++) expect(round[point + POINTS / 2]).toBe(round[point]);
-    });
-
-    it('run up the range of pitch round each half', (): void => {
-      const places: number[] = NOTES.map((bin: number): number => {
-        analyser.spectrum = notes([bin]);
-        play(createPlaying(), 1);
-        const half: number[] = insides().slice(0, POINTS / 2);
-        return half.indexOf(Math.max(...half));
-      });
-
-      expect(places[0]).toBeLessThan(POINTS / 8);
-      expect(places[1]).toBeGreaterThan(places[0] + 40);
-      expect(places[2]).toBeGreaterThan(places[1] + 40);
-    });
-
-    it('are stronger for notes that stand out more', (): void => {
-      const strongest: (height: number) => number = (height: number): number => {
-        analyser.spectrum = notes(NOTES, height);
-        play(createPlaying(), 1);
-        return Math.max(...strengths());
-      };
-
-      expect(strongest(40)).toBeGreaterThan(strongest(5) * 1.5);
-    });
-
-    it('are taller for notes that stand out more', (): void => {
-      analyser.spectrum = (bin: number): number => 120 + (bin === 6 ? 15 : bin === 300 ? 60 : 0);
-
-      play(createPlaying(), 1);
-
-      const texels: Uint8Array = lastUpload(gl, 3).args[8] as Uint8Array;
-      const round: number[] = insides();
-      const tallnesses: Set<number> = new Set(round.flatMap((inside: number, point: number): number[] => inside > 0 ? [texels[point * STRIDE + 2]] : []));
-      expect(tallnesses.size).toBe(2);
-      expect(Math.max(...tallnesses)).toBeGreaterThan(Math.min(...tallnesses) * 1.5);
-    });
-
-    it('stay where the clouds of the same pitch leave the ring, however far it has turned', (): void => {
-      const viz: OnixVisualization = createPlaying();
-      play(viz, 625 - 1);
-      analyser.spectrum = notes([6]);
       play(viz, STAMP_WAIT);
 
-      const half: number[] = insides().slice(0, POINTS / 2);
-      const deepest: number = half.indexOf(Math.max(...half));
-      const stampedAt: number = gl.uniformValue('uTurn') - gl.uniformValue('uStampAge') * 0.0004;
-      const place: number = (deepest / POINTS + stampedAt) % 0.5;
-      expect(place).toBeLessThan(0.125);
+      const after: number[] = places();
+      // The pitches are laid round each tier three times, so a third of the way round is the same place again.
+      const moves: number[] = after.map((place: number, tier: number): number => Math.round((place - before[tier] + POINTS) % (POINTS / 3)));
+      expect(new Set(moves).size).toBe(TIERS);
     });
 
     it('never change shape once stamped, however the sound changes', (): void => {
       const viz: OnixVisualization = createPlaying();
       analyser.spectrum = notes(NOTES);
       play(viz, 1);
-      const stamped: number[] = insides();
+      const stamped: number[] = strengths();
       gl.clear();
 
       for (let frame: number = 0; frame < STAMP_WAIT - 1; frame++) {
@@ -414,7 +436,7 @@ describe('OnixVisualization', (): void => {
         play(viz, 1);
       }
 
-      expect(stamped.some((inside: number): boolean => inside > 0)).toBe(true);
+      expect(stamped.some((strength: number): boolean => strength > 0)).toBe(true);
       expect(lastUpload(gl, 3)).toBeUndefined();
     });
 
@@ -430,7 +452,7 @@ describe('OnixVisualization', (): void => {
       for (let stamp: number = 0; stamp <= STAMPS; stamp++) {
         play(viz, STAMP_WAIT);
         const row: number = gl.uniformValue('uStamp');
-        expect(lastUpload(gl, 3).args[3]).toBe(row);
+        expect(lastUpload(gl, 3).args.slice(3, 6)).toEqual([row * TIER_ROWS, POINTS, TIERS]);
         rows.push(row);
       }
 
@@ -456,7 +478,7 @@ describe('OnixVisualization', (): void => {
 
       createPlaying().draw();
 
-      expect(slices()).toBe(0);
+      expect(new Set(strengths())).toEqual(new Set([0]));
       expect(gl.invalidCalls()).toEqual([]);
     });
   });
@@ -546,7 +568,7 @@ describe('OnixVisualization', (): void => {
       }
 
       expect(fronts[0]).toBeCloseTo(DISC_RADIUS, 6);
-      expect(fronts[1]).toBeGreaterThan(0.62);
+      expect(fronts[1]).toBeGreaterThan(0.64);
       expect(fronts[2]).toBeGreaterThan(fronts[1]);
       expect(fronts[2] - fronts[1]).toBeLessThan(fronts[1] - fronts[0]);
     });

@@ -40,7 +40,7 @@ Play your music with stunning real-time visualizations. ONIXPlayer supports MP3,
 
 * **Spotlight** — The Reactor tower and frequency rings arranged as a counter-spinning ambient scene
 
-* **Onix** — The ONIXLabs orb: a white disc that swells with the bass, inside a ring in the brand colours, where glassy slices shoot out to different heights across the whole range of pitch and bleed away, while the sound streams off it in a swirl, which now and then a beat blasts outward
+* **Onix** — The ONIXLabs orb: a white disc that swells with the bass, inside three rings in the brand colours, one each for bass, middle and treble, where glassy slices, wide and short for bass, narrow and tall for treble, shoot out as their pitch is struck and bleed away, while the sound streams off it in a swirl, which now and then a beat blasts outward
 
 **Nostalgia:**
 
