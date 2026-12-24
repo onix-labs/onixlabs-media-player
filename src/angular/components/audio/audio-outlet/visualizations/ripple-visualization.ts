@@ -80,10 +80,10 @@ const RIPPLE_SPEC: FeedbackSpec = {
   warp: 'RingStack',
   warpArgs: [TOWER_TURN, RING_WIDTH, RING_GROWTH, SPILL],
   // The glow lights the tower, which shades each ring darker than the one above.
-  // The ring repeats three times, turned and not flipped, so that it looks
-  // balanced but never mirrored. Its peaks are few and rounded, so that it
-  // reads as a shape and does not crowd the rings below.
-  pre: [parseGeneratorStage('Glow 0.05 0.1 0.35'), parseGeneratorStage('WaveRing 0.14 0.4 0.045 3')],
+  // The ring repeats twice, turned and not flipped, so that it looks balanced
+  // but never mirrored. Its peaks are few and lightly rounded, so that it reads
+  // as a shape and does not crowd the rings below.
+  pre: [parseGeneratorStage('Glow 0.05 0.1 0.35'), parseGeneratorStage('WaveRing 0.14 0.4 0.01 2')],
   post: [],
   palette: parsePalette(rampPalette(['010A14', '03304A', '08708A', '2FB9C4', 'A5EFE6', 'FFFFFF'])),
   diffuse: 0.4,
