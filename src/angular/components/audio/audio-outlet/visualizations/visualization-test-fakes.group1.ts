@@ -663,6 +663,14 @@ export class FakeAnalyser {
     for (let i: number = 0; i < buffer.length; i++) buffer[i] = this.spectrum(i);
   };
 
+  /** Fills a buffer from {@link spectrum} in decibels, over the default range of a real node. */
+  public readonly getFloatFrequencyData: (buffer: Float32Array) => void = (buffer: Float32Array): void => {
+    for (let i: number = 0; i < buffer.length; i++) {
+      const level: number = this.spectrum(i);
+      buffer[i] = level === 0 ? -Infinity : level / 255 * 70 - 100;
+    }
+  };
+
   /** Fills a buffer from {@link waveform}. A property so it survives being detached. */
   public readonly getByteTimeDomainData: (buffer: Uint8Array) => void = (buffer: Uint8Array): void => {
     this.waveformReads.push(buffer.length);

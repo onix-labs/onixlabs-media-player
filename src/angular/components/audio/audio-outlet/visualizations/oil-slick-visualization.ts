@@ -24,6 +24,7 @@
 import {BeatDetector} from './feedback/beat-detector';
 import {readBand} from './feedback/read-band';
 import {StepClock} from './feedback/step-clock';
+import {uncappedBass} from './feedback/uncapped-bass';
 import {WebGLVisualization, VisualizationConfig} from './visualization';
 
 /**
@@ -273,6 +274,9 @@ export class OilSlickVisualization extends WebGLVisualization {
   /** Frequency bins, which raise the pools. */
   private freqArray: Uint8Array<ArrayBuffer>;
 
+  /** The same in decibels, which the beats are heard in. */
+  private decibels: Float32Array<ArrayBuffer>;
+
   /** Loudness of each band now, 0 to 1, bass first. */
   private readonly levels: number[] = new Array<number>(POOLS).fill(0);
 
@@ -311,6 +315,7 @@ export class OilSlickVisualization extends WebGLVisualization {
     super(config);
     this.dataArray = new Uint8Array(this.analyser.fftSize) as Uint8Array<ArrayBuffer>;
     this.freqArray = new Uint8Array(this.analyser.frequencyBinCount) as Uint8Array<ArrayBuffer>;
+    this.decibels = new Float32Array(this.analyser.frequencyBinCount) as Float32Array<ArrayBuffer>;
     this.waveTexels = new Uint8Array(WAVE_SAMPLES * RGBA_STRIDE) as Uint8Array<ArrayBuffer>;
     this.initGL();
   }
@@ -318,6 +323,7 @@ export class OilSlickVisualization extends WebGLVisualization {
   protected override onFftSizeChanged(): void {
     this.dataArray = new Uint8Array(this.analyser.fftSize) as Uint8Array<ArrayBuffer>;
     this.freqArray = new Uint8Array(this.analyser.frequencyBinCount) as Uint8Array<ArrayBuffer>;
+    this.decibels = new Float32Array(this.analyser.frequencyBinCount) as Float32Array<ArrayBuffer>;
   }
 
   // ==========================================================================
@@ -414,6 +420,7 @@ export class OilSlickVisualization extends WebGLVisualization {
 
     this.analyser.getByteTimeDomainData(this.dataArray);
     this.analyser.getByteFrequencyData(this.freqArray);
+    this.analyser.getFloatFrequencyData(this.decibels);
     for (let band: number = 0; band < POOLS; band++) this.levels[band] = readBand(this.freqArray, band, POOLS);
 
     const due: number = this.clock.due(performance.now());
@@ -429,7 +436,7 @@ export class OilSlickVisualization extends WebGLVisualization {
     for (let pool: number = 0; pool < POOLS; pool++) this.heights[pool] *= POOL_KEEP;
     for (let swell: number = 0; swell < SWELLS; swell++) this.swells[swell] = Math.min(SWELL_GONE, this.swells[swell] + SWELL_RATE);
 
-    if (this.beat.update(this.freqArray)) {
+    if (this.beat.hear(uncappedBass(this.decibels))) {
       this.lurch = LURCH_KICK;
       this.swells[this.nextSwell] = 0;
       this.nextSwell = (this.nextSwell + 1) % SWELLS;

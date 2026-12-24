@@ -1,9 +1,3 @@
-import {readBand} from './read-band';
-
-/** Bands the spectrum is split into, and how many from the bottom are listened to. One alone is often stuck at full on loud music. */
-const BANDS: number = 12;
-const BASS_BANDS: number = 2;
-
 /** Rise in the bass, from its last low point, that counts as a beat. */
 const BEAT_RISE: number = 0.05;
 
@@ -29,19 +23,7 @@ export class BeatDetector {
   /**
    * Listens for one step.
    *
-   * @param bins - Frequency bins for this step
-   * @returns Whether a beat landed
-   */
-  public update(bins: Uint8Array): boolean {
-    let bass: number = 0;
-    for (let band: number = 0; band < BASS_BANDS; band++) bass += readBand(bins, band, BANDS) / BASS_BANDS;
-    return this.hear(bass);
-  }
-
-  /**
-   * Listens for one step, to bass that has already been measured.
-   *
-   * @param bass - Loudness of the bass, 0 in silence and about 1 at its loudest
+   * @param bass - Loudness of the bass, as `uncappedBass` reads it: bytes from the analyser stick at full on loud music, and hide its beats
    * @returns Whether a beat landed
    */
   public hear(bass: number): boolean {

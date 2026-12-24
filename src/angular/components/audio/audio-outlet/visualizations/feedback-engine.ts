@@ -873,6 +873,9 @@ export abstract class FeedbackVisualization extends WebGLVisualization {
   /** Frequency bins. */
   private bins: Uint8Array<ArrayBuffer>;
 
+  /** The same in decibels, which the beats are heard in. */
+  private decibels: Float32Array<ArrayBuffer>;
+
   /** Geometry the generators add to, flushed after each one. */
   private readonly mesh: SurfaceMesh = new SurfaceMesh();
 
@@ -907,12 +910,14 @@ export abstract class FeedbackVisualization extends WebGLVisualization {
     this.geometry = buildGeometry(layersOf(spec).flatMap((layer: FeedbackLayer): readonly GeneratorStage[] => [...layer.pre, ...layer.post]));
     this.samples = new Uint8Array(this.analyser.fftSize) as Uint8Array<ArrayBuffer>;
     this.bins = new Uint8Array(this.analyser.frequencyBinCount) as Uint8Array<ArrayBuffer>;
+    this.decibels = new Float32Array(this.analyser.frequencyBinCount) as Float32Array<ArrayBuffer>;
     this.initGL();
   }
 
   protected override onFftSizeChanged(): void {
     this.samples = new Uint8Array(this.analyser.fftSize) as Uint8Array<ArrayBuffer>;
     this.bins = new Uint8Array(this.analyser.frequencyBinCount) as Uint8Array<ArrayBuffer>;
+    this.decibels = new Float32Array(this.analyser.frequencyBinCount) as Float32Array<ArrayBuffer>;
   }
 
   // ==========================================================================
@@ -1140,6 +1145,7 @@ export abstract class FeedbackVisualization extends WebGLVisualization {
 
     this.analyser.getByteTimeDomainData(this.samples);
     this.analyser.getByteFrequencyData(this.bins);
+    this.analyser.getFloatFrequencyData(this.decibels);
     this.updateEnvelope();
 
     // Each surface advances at its own rate, but the canvas is drawn every frame.
@@ -1407,6 +1413,7 @@ export abstract class FeedbackVisualization extends WebGLVisualization {
     const frame: SurfaceFrame = {
       samples: this.samples,
       bins: this.bins,
+      decibels: this.decibels,
       width: this.surfaceWidth,
       height: this.surfaceHeight,
     };

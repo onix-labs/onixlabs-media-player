@@ -4,6 +4,7 @@ import {readBand} from './read-band';
 import type {SurfaceFrame} from './surface-frame';
 import type {SurfaceGenerator} from './surface-generator';
 import type {SurfaceMesh} from './surface-mesh';
+import {uncappedBass} from './uncapped-bass';
 
 /** Arms, and bends along each, when the stage gives none. */
 const DEFAULT_ARMS: number = 6;
@@ -88,7 +89,7 @@ export class KaleidoGenerator implements SurfaceGenerator {
 
   public draw(mesh: SurfaceMesh, frame: SurfaceFrame): void {
     this.pivotPhase = (this.pivotPhase + PIVOT_RATE) % (Math.PI * 2);
-    if (this.beat.update(frame.bins)) this.target = this.dealShape();
+    if (this.beat.hear(uncappedBass(frame.decibels))) this.target = this.dealShape();
     this.target.forEach((value: number, at: number): void => {
       this.shape[at] += (value - this.shape[at]) * RESHAPE_RATE;
     });

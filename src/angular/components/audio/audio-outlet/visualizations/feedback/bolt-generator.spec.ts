@@ -17,6 +17,7 @@ function frameAt(level: number): SurfaceFrame {
   return {
     samples: new Uint8Array(BIN_COUNT * 2).fill(128),
     bins: new Uint8Array(BIN_COUNT).fill(level),
+    decibels: new Float32Array(BIN_COUNT),
     width: WIDTH,
     height: HEIGHT,
   };

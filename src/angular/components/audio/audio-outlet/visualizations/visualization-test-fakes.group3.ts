@@ -453,6 +453,7 @@ export function createFakeAnalyser(): FakeAnalyser {
     fftSize: number;
     readonly frequencyBinCount: number;
     getByteFrequencyData: (array: Uint8Array) => void;
+    getFloatFrequencyData: (array: Float32Array) => void;
     getByteTimeDomainData: (array: Uint8Array) => void;
   } = {
     fftSize: FAKE_FFT_SIZE,
@@ -462,6 +463,12 @@ export function createFakeAnalyser(): FakeAnalyser {
     getByteFrequencyData: (array: Uint8Array): void => {
       fake.frequencyReads.push(array.length);
       fill(array, fake.frequencyData);
+    },
+    getFloatFrequencyData: (array: Float32Array): void => {
+      for (let i: number = 0; i < array.length; i++) {
+        const level: number = fake.frequencyData(i, array.length);
+        array[i] = level === 0 ? -Infinity : level / BYTE_MAX * 70 - 100;
+      }
     },
     getByteTimeDomainData: (array: Uint8Array): void => {
       fake.timeDomainReads.push(array.length);

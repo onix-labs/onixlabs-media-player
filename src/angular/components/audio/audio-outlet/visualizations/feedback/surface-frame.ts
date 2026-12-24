@@ -6,6 +6,9 @@ export interface SurfaceFrame {
   /** Frequency magnitudes, 0 to 255, evenly spaced from silence to Nyquist. */
   readonly bins: Uint8Array;
 
+  /** The same in decibels, which do not stop at the level loud music passes. */
+  readonly decibels: Float32Array;
+
   /** Surface width, in surface pixels. */
   readonly width: number;
 

@@ -16,6 +16,7 @@ function radii(args: readonly number[], sample: (index: number) => number): numb
   const frame: SurfaceFrame = {
     samples: Uint8Array.from({length: SAMPLE_COUNT}, (_: unknown, index: number): number => sample(index)),
     bins: new Uint8Array(1024),
+    decibels: new Float32Array(1024),
     width: WIDTH,
     height: HEIGHT,
   };

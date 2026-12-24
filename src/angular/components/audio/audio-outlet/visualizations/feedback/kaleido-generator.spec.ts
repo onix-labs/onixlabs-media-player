@@ -17,6 +17,7 @@ function frameAt(level: number): SurfaceFrame {
   return {
     samples: new Uint8Array(BIN_COUNT * 2).fill(128),
     bins: new Uint8Array(BIN_COUNT).fill(level),
+    decibels: new Float32Array(BIN_COUNT).fill(level === 0 ? -Infinity : level / 255 * 70 - 100),
     width: WIDTH,
     height: HEIGHT,
   };
@@ -75,6 +76,21 @@ describe('KaleidoGenerator', (): void => {
       for (let count: number = 0; count < 120; count++) step(generator, LOUD);
 
       expect(random).not.toHaveBeenCalled();
+      random.mockRestore();
+    });
+
+    it('deals on every beat of music so loud that the bytes never leave full', (): void => {
+      const generator: KaleidoGenerator = new KaleidoGenerator([1, 2]);
+      const random: ReturnType<typeof vi.spyOn> = vi.spyOn(Math, 'random');
+      let deals: number = 0;
+
+      for (let count: number = 0; count < 300; count++) {
+        random.mockClear();
+        step(generator, {...LOUD, decibels: new Float32Array(BIN_COUNT).fill(count % 30 === 0 ? -20 : -28)});
+        if (random.mock.calls.length > 0) deals++;
+      }
+
+      expect(deals).toBe(10);
       random.mockRestore();
     });
 

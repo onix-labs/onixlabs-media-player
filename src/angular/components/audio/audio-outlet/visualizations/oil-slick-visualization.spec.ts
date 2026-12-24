@@ -380,11 +380,11 @@ describe('OilSlickVisualization', (): void => {
     });
 
     /** Counts the swells that set out over some steps, with a one-step kick every so often. */
-    function countSwells(steps: number, kickEvery: number, between: AnalyserFill): number {
+    function countSwells(steps: number, kickEvery: number, between: AnalyserFill, kick: AnalyserFill = BASS_HEAVY_SPECTRUM): number {
       const viz: OilSlickVisualization = createPlaying();
       let count: number = 0;
       for (let step: number = 0; step < steps; step++) {
-        analyser.spectrum = step % kickEvery === 0 ? BASS_HEAVY_SPECTRUM : between;
+        analyser.spectrum = step % kickEvery === 0 ? kick : between;
         play(viz, 1);
         if (swells().includes(0)) count++;
       }
@@ -397,6 +397,10 @@ describe('OilSlickVisualization', (): void => {
 
     it('catches every beat over a bass line that never falls silent', (): void => {
       expect(countSwells(300, 30, flat(200))).toBe(10);
+    });
+
+    it('catches every beat of music so loud that the bytes never leave full', (): void => {
+      expect(countSwells(300, 30, flat(260), flat(290))).toBe(10);
     });
 
     it('ignores a beat that comes before the last has settled', (): void => {

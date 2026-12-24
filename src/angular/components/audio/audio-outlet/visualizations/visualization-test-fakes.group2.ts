@@ -549,7 +549,7 @@ export function spike(at: number, value: number = BYTE_MAX, rest: number = 0): A
  * frame reads.
  */
 export class FakeAnalyser {
-  /** Fill applied by getByteFrequencyData. */
+  /** Fill applied by getByteFrequencyData, which stops at 255 as a real node does. In decibels it does not stop. */
   public spectrum: AnalyserFill = SILENT_SPECTRUM;
 
   /** Fill applied by getByteTimeDomainData. */
@@ -574,7 +574,7 @@ export class FakeAnalyser {
 
   public getByteFrequencyData(target: Uint8Array): void {
     this.spectrumReads.push(target.length);
-    for (let i: number = 0; i < target.length; i++) target[i] = this.spectrum(i, target.length);
+    for (let i: number = 0; i < target.length; i++) target[i] = Math.min(255, this.spectrum(i, target.length));
   }
 
   /** Reads the same spectrum in decibels, over the analyser's default range. */

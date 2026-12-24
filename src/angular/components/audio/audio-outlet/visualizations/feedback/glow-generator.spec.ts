@@ -11,6 +11,7 @@ function drawn(args: readonly number[], level: number, offset: number): number[]
   const frame: SurfaceFrame = {
     samples: new Uint8Array(2048).fill(128),
     bins: new Uint8Array(1024).fill(level),
+    decibels: new Float32Array(1024),
     width: WIDTH,
     height: HEIGHT,
   };
