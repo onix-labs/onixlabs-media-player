@@ -66,6 +66,17 @@ describe('WaveRingGenerator', (): void => {
     expect(Math.max(...radii([0.32, 0.5, 0.02], spiky))).toBeLessThan(Math.max(...radii([0.32, 0.5, 0], spiky)));
   });
 
+  it('steepens the sides of its peaks when asked, without making them taller', (): void => {
+    const wave: (index: number) => number = (index: number): number => 128 + 100 * Math.sin(index / 15);
+    const steepest: (ring: readonly number[]) => number = (ring: readonly number[]): number =>
+      Math.max(...ring.slice(1).map((radius: number, at: number): number => Math.abs(radius - ring[at])));
+    const plain: number[] = radii([0.14, 0.4, 0.01, 2], wave);
+    const steep: number[] = radii([0.14, 0.4, 0.01, 2, 2.5], wave);
+
+    expect(steepest(steep)).toBeGreaterThan(steepest(plain) * 1.5);
+    expect(Math.max(...steep)).toBeCloseTo(Math.max(...plain), 4);
+  });
+
   it('stays on the surface at full volume, however much it is asked to show', (): void => {
     expect(Math.max(...radii([5], (): number => 255))).toBeLessThanOrEqual(0.5);
   });
