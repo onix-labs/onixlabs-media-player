@@ -6,8 +6,8 @@ const WIDTH: number = 1280;
 const HEIGHT: number = 720;
 const BIN_COUNT: number = 1024;
 
-/** Steps enough for a full turn at full bass. */
-const TURN_STEPS: number = 320;
+/** Steps to watch the bolt for at a steady level. */
+const LOUD_STEPS: number = 320;
 
 /** A frame holding one level across the whole spectrum. */
 function frameAt(level: number): SurfaceFrame {
@@ -38,7 +38,7 @@ describe('BoltGenerator', (): void => {
   });
 
   it('kicks its corners further aside the louder it is', (): void => {
-    /** How tall the bolt is before it has turned far from level. */
+    /** How tall the bolt is. */
     const spread: (level: number) => number = (level: number): number => {
       const ys: number[] = column(step(new BoltGenerator([8, 1]), frameAt(level)), 1);
       return Math.max(...ys) - Math.min(...ys);
@@ -47,11 +47,34 @@ describe('BoltGenerator', (): void => {
     expect(spread(255)).toBeGreaterThan(spread(160) * 1.5);
   });
 
-  it('turns a little each step', (): void => {
-    const generator: BoltGenerator = new BoltGenerator([8, 1]);
-    const loud: SurfaceFrame = frameAt(255);
+  it('lies level and never turns unless asked, however loud the bass', (): void => {
+    const generator: BoltGenerator = new BoltGenerator([1, 0]);
+    for (let count: number = 0; count < LOUD_STEPS; count++) {
+      const mesh: SurfaceMesh = step(generator, frameAt(255));
+      const xs: number[] = column(mesh, 0);
+      const tip: number = column(mesh, 1)[xs.indexOf(Math.max(...xs))];
 
-    expect(Array.from(step(generator, loud).vertices)).not.toEqual(Array.from(step(generator, loud).vertices));
+      // Within the width of the line.
+      expect(Math.abs(tip - HEIGHT / 2)).toBeLessThan(10);
+    }
+  });
+
+  it('turns as fast as a stretch does level with its tips, whatever the sound', (): void => {
+    const rimTurn: number = 0.03;
+    const steps: number = 20;
+    const turnedAt: (level: number) => number = (level: number): number => {
+      const generator: BoltGenerator = new BoltGenerator([1, 0, rimTurn]);
+      for (let count: number = 1; count < steps; count++) step(generator, frameAt(level));
+      const mesh: SurfaceMesh = step(generator, frameAt(level));
+      const xs: number[] = column(mesh, 0);
+      const tip: number = xs.indexOf(Math.max(...xs));
+      return Math.atan2(column(mesh, 1)[tip] - HEIGHT / 2, xs[tip] - WIDTH / 2);
+    };
+    // The tips are 0.4 of the height out, and the rim half the width.
+    const expected: number = rimTurn * steps * 0.4 * HEIGHT / (WIDTH / 2);
+
+    expect(Math.abs(turnedAt(255) - expected)).toBeLessThan(0.03);
+    expect(Math.abs(turnedAt(160) - expected)).toBeLessThan(0.03);
   });
 
   it('glides to a new shape, and dies away once the sound stops', (): void => {
@@ -68,14 +91,14 @@ describe('BoltGenerator', (): void => {
     expect(last).toBe(0);
   });
 
-  /** The bolt once it has settled on a frame, with its first print long gone. */
+  /** The bolt once it has settled on a frame. */
   function settled(frame: SurfaceFrame): BoltGenerator {
     const generator: BoltGenerator = new BoltGenerator([8, 1]);
     for (let count: number = 0; count < 120; count++) step(generator, frame);
     return generator;
   }
 
-  /** A held sound with no bass, so that the bolt does not turn, and the same with something new struck in it. */
+  /** A held sound with no bass, and the same with something new struck in it. */
   function heldAndStruck(): readonly [SurfaceFrame, SurfaceFrame] {
     const held: SurfaceFrame = frameAt(0);
     held.bins.fill(200, 130);
@@ -99,23 +122,12 @@ describe('BoltGenerator', (): void => {
     expect(spread(struck)).toBeLessThan(resting * 1.1);
   });
 
-  it('leaves one print for each strike, which stays where it is and fades away', (): void => {
+  it('leaves nothing behind when something strikes', (): void => {
     const [held, struck]: readonly [SurfaceFrame, SurfaceFrame] = heldAndStruck();
     const generator: BoltGenerator = settled(held);
     const alone: number = step(generator, held).vertexCount;
-    for (let count: number = 0; count < 10; count++) step(generator, struck);
-    const early: SurfaceMesh = step(generator, struck);
-    for (let count: number = 0; count < 20; count++) step(generator, struck);
-    const late: SurfaceMesh = step(generator, struck);
 
-    // The print comes first in the mesh, and the bolt itself after it.
-    expect(early.vertexCount).toBe(alone * 2);
-    expect(late.vertexCount).toBe(alone * 2);
-    expect(column(late, 0).slice(0, alone)).toEqual(column(early, 0).slice(0, alone));
-    expect(Math.max(...column(late, 2).slice(0, alone))).toBeLessThan(Math.max(...column(early, 2).slice(0, alone)) * 0.8);
-
-    for (let count: number = 0; count < 40; count++) step(generator, struck);
-    expect(step(generator, struck).vertexCount).toBe(alone);
+    for (let count: number = 0; count < 40; count++) expect(step(generator, struck).vertexCount).toBe(alone);
   });
 
   it('falls back to its own defaults when the stage gives no parameters', (): void => {
@@ -124,15 +136,13 @@ describe('BoltGenerator', (): void => {
     expect(step(new BoltGenerator([]), loud).vertexCount).toBe(step(new BoltGenerator([8, 1]), loud).vertexCount);
   });
 
-  it.each([120, 160, 255])('meets the edges of the frame at level %d, all the way round', (level: number): void => {
+  it.each([120, 160, 255])('is 80%% as wide as the frame is high at level %d', (level: number): void => {
     const generator: BoltGenerator = new BoltGenerator([8, 1]);
     const frame: SurfaceFrame = frameAt(level);
-    for (let count: number = 0; count < TURN_STEPS; count++) {
-      const mesh: SurfaceMesh = step(generator, frame);
-      const across: number = Math.max(...column(mesh, 0).map((x: number): number => Math.abs(x - WIDTH / 2))) / (WIDTH / 2);
-      const up: number = Math.max(...column(mesh, 1).map((y: number): number => Math.abs(y - HEIGHT / 2))) / (HEIGHT / 2);
+    for (let count: number = 0; count < LOUD_STEPS; count++) {
+      const xs: number[] = column(step(generator, frame), 0);
 
-      expect(Math.max(across, up)).toBeGreaterThan(1);
+      expect((Math.max(...xs) - Math.min(...xs)) / HEIGHT).toBeCloseTo(0.8, 1);
     }
   });
 });
