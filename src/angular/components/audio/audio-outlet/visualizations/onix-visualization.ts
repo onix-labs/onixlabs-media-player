@@ -5,23 +5,22 @@
  * between them. Here the disc is white on black, and everything keeps the logo's
  * proportions, so it is still the logo however hard the music plays it.
  *
- * - The ring is made of fine strands, and each is the waveform wrapped into a
- *   circle, twice round, as Ripple's is. Each shows the sound a moment earlier
- *   than the last, so a change of shape runs through them, and the whole ring
- *   slowly turns.
+ * - The ring is made of slices, as Reactor's are. The whole range of pitch runs
+ *   round it, twice, and there is a slice wherever a pitch stands out from those
+ *   around it. They are stamped on the ring many times a second, and
+ *   keep their shape after that: they shoot out past the ring, further the more
+ *   the pitch stands out, then turn, soften and bleed away under the next.
  * - Sound streams off the outside of the ring and is swept into a swirl. Each
  *   part of the spectrum leaves from its own place, the bass and treble twice
  *   round, so the bass makes two broad arms.
  * - The disc swells with the bass and jumps on every beat. Now and then, a beat
- *   goes off in it like a bomb. The blast runs outward, fast and then slowing. It lights and nudges the strands,
+ *   goes off in it like a bomb. The blast runs outward, fast and then slowing. It lights and nudges the ring,
  *   then carries the clouds away with it in a bright shell. They never come back:
  *   the dark it leaves behind travels outward too, and new cloud follows it. Some
  *   blasts are white-hot, and the dark is white at first and cools to black,
  *   while the disc does the opposite, like an eclipse.
  *
  * Technical details:
- * - The strands are traced as ribbons over a full-screen pass that draws the rest.
- *   They add light the way the pass does, so nothing burns out where they cross
  * - The swirl is not a picture fed back into itself, which
  *   would blur and wash out; it is a record of the last few seconds of sound,
  *   and each pixel looks up the moment whose cloud has got that far
@@ -36,11 +35,12 @@ import {CloudDrift} from './feedback/cloud-drift';
 import {WAVE_JOIN_SHARE, joinedWaveLevel} from './feedback/joined-wave-level';
 import {linkProgram} from './feedback/link-program';
 import {readBand} from './feedback/read-band';
+import {ringSlices} from './feedback/ring-slices';
 import {roundedLevel} from './feedback/rounded-level';
 import {smoothRing} from './feedback/smooth-ring';
+import {spectrumPeaks} from './feedback/spectrum-peaks';
 import {uncappedBass} from './feedback/uncapped-bass';
 import {StepClock} from './feedback/step-clock';
-import {StrandMesh} from './feedback/strand-mesh';
 import {WebGLVisualization, VisualizationConfig} from './visualization';
 import {ONIX_COLORS_FLAT, ONIX_COLOR_COUNT} from './visualization-constants';
 
@@ -49,7 +49,7 @@ import {ONIX_COLORS_FLAT, ONIX_COLOR_COUNT} from './visualization-constants';
 // ============================================================================
 
 /** Outer edge of the ring. */
-const RING_OUTER: number = 0.62;
+const RING_OUTER: number = 0.64;
 
 /** The logo's own proportions: the inner edge of its ring and the edge of its disc, against the outer edge. */
 const LOGO_INNER: number = 0.714;
@@ -64,42 +64,30 @@ const DISC_REST: number = 0.7;
 const DISC_BASS: number = 0.14;
 const DISC_BEAT: number = 0.16;
 
-/** Strands in the ring, and points round each. */
-const STRANDS: number = 9;
-const POINTS: number = 720;
+/** Points round the ring, a power of two so that the texture can wrap. */
+const POINTS: number = 512;
 
-/** Half the width of a strand, glow and all. */
-const STRAND_GLOW: number = 0.028;
+/** Stamps of slices kept: a power of two so that the texture can wrap, and enough that each has gone before it is written over. */
+const STAMPS: number = 32;
 
-/** How far the waveform bends the strands. Loud peaks are held to half of it, which keeps them off the disc. */
-const WAVE_REACH: number = 0.6;
+/** Bands of pitch in each half of the ring, and how far one has to stand out to make a slice. */
+const SLICE_BANDS: number = 64;
+const SLICE_HEIGHT: number = 0.015;
 
-/** Moments between one strand and the next. */
-const STRAND_LAG: number = 3;
+/** Radius of the corners of a slice, and how far from an edge, in radians, its texture can measure. */
+const SLICE_CORNER: number = 0.022;
+const SLICE_SPAN: number = 0.06;
 
-/** How far the strands wind over and under one another, as a share of the ring's width. Little, so that the waveform is what shows. */
-const STRAND_WEAVE: number = 0.4;
+/** How far the tallest slice reaches beyond the ring. */
+const SLICE_REACH: number = 0.25;
 
-/** What each strand differs in: windings round the ring, speed of winding, where in the winding it starts, and height. */
-const LEAST_WINDINGS: number = 2;
-const WINDING_CHOICES: number = 4;
-const LEAST_WIND_SPEED: number = 0.5;
-const WIND_SPEED_STEP: number = 0.1;
-const WIND_SPEED_CHOICES: number = 5;
-const WIND_START: number = 2.4;
-const LEAST_HEIGHT: number = 0.75;
-const HEIGHT_STEP: number = 0.19;
-const HEIGHT_RANGE: number = 0.5;
-
-/** Brightness of a strand in silence, and what loudness and a passing beat each add. */
-const STRAND_LIGHT: number = 0.45;
-const STRAND_LOUD_LIGHT: number = 0.6;
-const STRAND_BEAT_LIGHT: number = 0.9;
+/** How much of the cloud behind it a slice hides, so that it still shows against bright ones. */
+const SLICE_SHADE: number = 1.5;
 
 /** How far the ring grows at full bass. */
 const RING_SWELL: number = 0.02;
 
-/** Width of the light at the front of a blast, how fast it fades on its way, and how far the front nudges the strands. */
+/** Width of the light at the front of a blast, how fast it fades on its way, and how far the front nudges the ring. */
 const BLAST_WIDTH: number = 0.09;
 const BLAST_FADE: number = 1.2;
 const BLAST_NUDGE: number = 0.05;
@@ -120,12 +108,29 @@ const THICKEST_CLOUD: number = 4;
 /** Milliseconds between steps, keeping one speed at any frame rate. */
 const STEP_INTERVAL_MS: number = 1000 / 60;
 
-/** Radians the strands wind on each step, and turns the colours make. */
-const WIND_RATE: number = 0.007;
+/** Turns the ring and its colours make each step. */
 const COLOUR_RATE: number = 0.0004;
 
-/** Radians after which the winding starts again. Every strand's motion is a whole multiple of a tenth of it. */
-const WIND_LOOP: number = Math.PI * 20;
+/** Steps a stamp takes to come up, to shoot out to its full height, and to bleed away altogether. */
+const STAMP_RISE: number = 9;
+const STAMP_SHOOT: number = 22;
+const STAMP_LIFE: number = 128;
+
+/** Steps between stamps, few enough that they run together, and how many can be seen at once. */
+const STAMP_WAIT: number = 3;
+const STAMPS_SEEN: number = Math.ceil(STAMP_LIFE / STAMP_WAIT);
+
+/** Light in each stamp. Little, as many lie on top of one another. */
+const STAMP_LIGHT: number = 0.11;
+const STAMP_EDGE_LIGHT: number = 0.15;
+
+/** How much of the clouds behind each stamp hides. */
+const STAMP_COVER: number = 0.25;
+
+/** Turns a stamp makes against the ring each step, and how much of the ring's width it has drawn in by, and how soft it is, by the end. */
+const STAMP_TURN: number = 0.0003;
+const STAMP_CLIMB: number = 0.55;
+const STAMP_BLUR: number = 0.045;
 
 /** How far a blast runs beyond the disc in the end, and the share of what is left that it covers each step. */
 const BLAST_REACH: number = 1.7;
@@ -176,10 +181,10 @@ const QUIETER_EASE: number = 0.045;
 const DISC_EASE: number = 0.2;
 
 /**
- * Steps the ring takes to glide from one shape to the next.
+ * Steps the waveform takes to glide from one shape to the next.
  *
- * The waveform is a new shape every frame, and following them all makes the ring
- * shake, while averaging them wears the shape away. So the ring takes a real one
+ * The waveform is a new shape every frame, and following them all makes the
+ * clouds jitter, while averaging them wears the shape away. So they take a real one
  * every so often and glides to it.
  */
 const GLIDE_STEPS: number = 9;
@@ -209,16 +214,17 @@ const BASS_BANDS: number = 2;
 const WAVE_PORTION: number = 0.14;
 const WAVE_COPIES: number = 2;
 
-/** How much of a copy is blended into each point, and how many points either side are smoothed together after that. Hiss would make such fine lines bristle. */
+/** How much of a copy is blended into each point, and how many points either side are smoothed together after that. Hiss would streak the clouds. */
 const WAVE_ROUNDING: number = 0.028;
-const WAVE_SMOOTHING: number = 7;
+const WAVE_SMOOTHING: number = 6;
 
 /**
- * How closely the strands keep to a circle, 0 to 1.
+ * How evenly the waveform is spread either side of rest, 0 to 1.
  *
- * Bass is a wave far longer than the stretch shown, so on its own it pulls the
- * whole ring out of round. This much of that slow lean is taken away, over this
- * share of a copy either side, and the shape that is left rides on the circle.
+ * Bass is a wave far longer than the stretch shown, so on its own it holds
+ * half the clouds above rest and half below. This much of that slow lean is
+ * taken away, over this share of a copy either side, which leaves the shorter
+ * waves to make the grain.
  */
 const ROUNDNESS: number = 0.7;
 const LEAN_SHARE: number = 0.25;
@@ -238,11 +244,6 @@ const BYTE_MAX: number = 255;
 const RGBA_STRIDE: number = 4;
 const RGB_STRIDE: number = 3;
 
-/** Bytes in a float, floats to each corner of a strand, and where the brightness comes among them. */
-const FLOAT_BYTES: number = 4;
-const CORNER_FLOATS: number = 5;
-const CORNER_LIGHT: number = 4;
-
 /** Vertex shader: a full-screen triangle pair. */
 const VERTEX_SHADER: string = `
 attribute vec2 aPosition;
@@ -253,8 +254,8 @@ void main() {
 }
 `;
 
-/** What both fragment shaders start with. */
-const FRAGMENT_PRELUDE: string = `
+/** Draws everything. */
+const FRAGMENT_SHADER: string = `
 #ifdef GL_FRAGMENT_PRECISION_HIGH
 precision highp float;
 #else
@@ -264,51 +265,6 @@ precision mediump float;
 uniform sampler2D uColours;
 uniform vec2 uSize;
 uniform float uAlpha;
-
-/* The logo's colours, clockwise from orange on the right. */
-vec3 brand(float place) {
-  vec3 colour = texture2D(uColours, vec2(place + 0.5 / ${ONIX_COLOR_COUNT.toFixed(1)}, 0.5)).rgb;
-  /* Deepened, as light added to light turns pale. */
-  return pow(colour, vec3(1.7));
-}
-
-/* How light looks once it is bright enough to begin to saturate. */
-vec3 exposed(vec3 light) {
-  return 1.0 - exp(-light * 1.5);
-}
-`;
-
-/** Places the corners of the strands. */
-const STRAND_VERTEX_SHADER: string = `
-attribute vec2 aPosition;
-attribute vec2 aPlace;
-attribute float aLight;
-uniform vec2 uSize;
-varying vec2 vPlace;
-varying float vLight;
-void main() {
-  vPlace = aPlace;
-  vLight = aLight;
-  gl_Position = vec4(aPosition * min(uSize.x, uSize.y) / uSize, 0.0, 1.0);
-}
-`;
-
-/** Draws the strands: a fine bright line in a soft glow. */
-const STRAND_FRAGMENT_SHADER: string = `${FRAGMENT_PRELUDE}
-varying vec2 vPlace;
-varying float vLight;
-
-void main() {
-  float pixel = 2.0 / min(uSize.x, uSize.y);
-  float gap = abs(vPlace.y) * ${STRAND_GLOW.toFixed(4)};
-  float strand = pixel * 0.9 / (gap + pixel * 0.7) * smoothstep(1.0, 0.0, abs(vPlace.y));
-  /* No alpha, as the view beneath already has it. */
-  gl_FragColor = vec4(exposed((brand(vPlace.x) * 1.1 + 0.12) * strand * vLight) * uAlpha, 0.0);
-}
-`;
-
-/** Draws everything but the strands. */
-const FRAGMENT_SHADER: string = `${FRAGMENT_PRELUDE}
 varying vec2 vPosition;
 
 /* The recorded sound: round the ring across, back in time upward. Red is loudness, green the waveform. */
@@ -317,6 +273,13 @@ uniform float uNow;
 uniform float uTurn;
 uniform float uDisc;
 uniform float uBass;
+/* How far each point is inside a slice, and how strong the slice is: round the ring across, a stamp to each row. */
+uniform sampler2D uSlices;
+/* Row of the last stamp, and the steps since it was made. The others came before it at even steps. */
+uniform float uStamp;
+uniform float uStampAge;
+/* How strongly the last blast is felt at the ring. */
+uniform float uShock;
 /* Which moment's cloud is at each distance from the ring, and how thick it is there. */
 uniform sampler2D uClouds;
 /* How far out the front of the last blast is, and the force left in it. */
@@ -330,6 +293,41 @@ const float TAU = 6.2831853;
 const float OUTER = ${RING_OUTER.toFixed(4)};
 const float INNER = ${RING_INNER.toFixed(4)};
 const float COLUMNS = ${CLOUD_COLUMNS.toFixed(1)};
+
+/* The logo's colours, clockwise from orange on the right. */
+vec3 brand(float place) {
+  vec3 colour = texture2D(uColours, vec2(place + 0.5 / ${ONIX_COLOR_COUNT.toFixed(1)}, 0.5)).rgb;
+  /* Deepened, as light added to light turns pale. */
+  return pow(colour, vec3(1.7));
+}
+
+/* How light looks once it is bright enough to begin to saturate. */
+vec3 exposed(vec3 light) {
+  return 1.0 - exp(-light * 1.5);
+}
+
+/* One stamp of slices: how much of it there is here, and how much of its bright edge. */
+vec2 slicesIn(float row, float age, float place, float away, float middle, float pixel) {
+  float share = age / ${STAMP_LIFE.toFixed(1)};
+  vec4 texel = texture2D(uSlices, vec2(place - age * ${STAMP_TURN.toFixed(6)}, (row + 0.5) / ${STAMPS.toFixed(1)}));
+  /* Distance outside the slice's sides, and outside the ring. The inner edge climbs toward the outer, as Reactor's do. */
+  float side = -(texel.r * 255.0 - 128.0) / 128.0 * ${SLICE_SPAN.toFixed(4)} * away;
+  float halfWidth = (OUTER - INNER) * 0.5;
+  float inner = middle - halfWidth + halfWidth * 2.0 * share * ${STAMP_CLIMB.toFixed(4)};
+  float shot = 1.0 - min(age / ${STAMP_SHOOT.toFixed(1)}, 1.0);
+  float outer = middle + halfWidth + pow(texel.b, 1.4) * ${SLICE_REACH.toFixed(4)} * (1.0 - shot * shot * shot);
+  float across = max(inner - away, away - outer);
+  vec2 corner = vec2(side, across) + ${SLICE_CORNER.toFixed(4)};
+  float outside = length(max(corner, 0.0)) + min(max(corner.x, corner.y), 0.0) - ${SLICE_CORNER.toFixed(4)};
+
+  float soft = pixel + share * ${STAMP_BLUR.toFixed(4)};
+  /* Softened inward only. Spilling out, it would meet the next slice at a hard line, where the height changes. */
+  float body = smoothstep(pixel, pixel - soft * 2.0, outside);
+  float edge = pixel * 1.2 / (abs(outside) + soft) * smoothstep(0.02, 0.0, abs(outside));
+  float left = 1.0 - share;
+  float light = smoothstep(0.0, ${STAMP_RISE.toFixed(1)}, age) * pow(left, 1.5);
+  return vec2(body, edge) * texel.g * light;
+}
 
 /* Loudness, waveform and cloud given off at a place, so many moments ago. */
 vec3 soundAt(float place, float ago) {
@@ -358,9 +356,8 @@ void main() {
   float place = angle / TAU;
 
   vec3 sound = soundAt(place, 0.5);
-  float middle = (OUTER + INNER) * 0.5 + uBass * ${RING_SWELL.toFixed(4)};
+  float middle = (OUTER + INNER) * 0.5 + uBass * ${RING_SWELL.toFixed(4)} + uShock * ${BLAST_NUDGE.toFixed(4)};
   float halfWidth = (OUTER - INNER) * 0.5;
-  float across = (away - middle) / halfWidth;
 
   vec3 tint = brand(place - uTurn);
   vec3 light = vec3(0.0);
@@ -376,8 +373,22 @@ void main() {
   float pulse = exp(-glare * glare - uFront * ${BLAST_FADE.toFixed(4)}) * min(uForce * 1.5, 1.0);
 
   /* A faint body, truly round, that gives the ring its solid shape. */
-  float body = smoothstep(1.25, 0.75, abs(across));
+  float body = smoothstep(1.25, 0.75, abs(away - middle) / halfWidth);
   light += tint * body * (0.1 + 0.2 * sound.x + pulse * 0.6);
+
+  /* The slices, stamp upon stamp. */
+  float cover = 0.0;
+  if (away > middle - halfWidth - 0.06 && away < middle + halfWidth + ${(SLICE_REACH + STAMP_BLUR).toFixed(4)}) {
+    /* Brighter toward the outside, which rounds them. */
+    float shade = 0.75 + 0.5 * min((away - middle) / halfWidth, 1.0);
+    float glow = 0.8 + 0.4 * sound.x + 1.4 * uShock;
+    for (int i = 0; i < ${STAMPS_SEEN}; i++) {
+      float age = min(uStampAge + float(i) * ${STAMP_WAIT.toFixed(1)}, ${STAMP_LIFE.toFixed(1)});
+      vec2 slice = slicesIn(uStamp - float(i), age, place - uTurn, away, middle, pixel);
+      cover += slice.x * ${STAMP_COVER.toFixed(4)};
+      light += tint * slice.x * shade * glow * ${STAMP_LIGHT.toFixed(4)} + (tint + 0.25) * slice.y * ${STAMP_EDGE_LIGHT.toFixed(4)};
+    }
+  }
 
   /* The sound streaming off the ring, swept round as it goes. */
   if (beyond > 0.0) {
@@ -388,7 +399,7 @@ void main() {
     float grain = 0.65 + 0.9 * then.y + 5.0 * then.y * then.y;
     float stream = then.z * then.z * grain * exp(-ago * 0.006 - beyond * 0.5) * smoothstep(0.0, 0.09, beyond);
     stream *= smoothstep(${(MOMENTS - 4).toFixed(1)}, ${(MOMENTS * 0.6).toFixed(1)}, ago);
-    light += brand(swept - uTurn) * stream * 2.6 * sqrt(cloud.y);
+    light += brand(swept - uTurn) * stream * 2.6 * sqrt(cloud.y) * exp(-min(cover, 1.0) * ${SLICE_SHADE.toFixed(4)});
 
     /* The wake of a white-hot blast, which reaches as far as the cloud given off when it went off.
        It fills the wake to begin with and then draws up behind the front, as a flat white would fade through a dull grey. */
@@ -409,17 +420,16 @@ void main() {
 }
 `;
 
-/** The uniforms each shader takes. */
+/** The uniforms the shader takes. */
 const UNIFORMS: readonly string[] =
-  ['uSound', 'uColours', 'uSize', 'uNow', 'uTurn', 'uDisc', 'uBass', 'uFront', 'uForce', 'uSince', 'uWhite', 'uClouds', 'uAlpha'];
-const STRAND_UNIFORMS: readonly string[] = ['uColours', 'uSize', 'uAlpha'];
+  ['uSound', 'uColours', 'uSize', 'uNow', 'uTurn', 'uDisc', 'uBass', 'uFront', 'uForce', 'uSince', 'uWhite', 'uClouds', 'uSlices', 'uStamp', 'uStampAge', 'uShock', 'uAlpha'];
 
 /** Onix - the ONIXLabs orb, played by the music. */
 export class OnixVisualization extends WebGLVisualization {
   public readonly name: string = 'Onix';
   public readonly category: string = 'Signature';
 
-  /** Time-domain samples, which bend the ring. */
+  /** Time-domain samples, which give the clouds their grain. */
   private dataArray: Uint8Array<ArrayBuffer>;
 
   /** Frequency bins, which stream off the ring and swell the disc. */
@@ -434,20 +444,23 @@ export class OnixVisualization extends WebGLVisualization {
   /** Loudness at each place, as shown. */
   private readonly loudness: Float32Array = new Float32Array(PLACES);
 
-  /** The latest shape of the ring, -1 to 1 at each point, and the shapes the strands behind it show, newest first. */
+  /** The latest shape of the waveform, -1 to 1 at each point. */
   private readonly wave: Float32Array = new Float32Array(POINTS);
-  private readonly shapes: Float32Array[] =
-    Array.from({length: STRAND_LAG * (STRANDS - 1) + 1}, (): Float32Array => new Float32Array(POINTS));
 
-  /** The shapes the ring is gliding from and to, and the steps taken between them. */
+  /** The shapes the waveform is gliding from and to, and the steps taken between them. */
   private readonly glideFrom: Float32Array = new Float32Array(POINTS);
   private readonly glideTo: Float32Array = new Float32Array(POINTS);
   private glided: number = GLIDE_STEPS;
 
-  /** The strands, and the distances and brightnesses of the one being laid out. */
-  private readonly mesh: StrandMesh = new StrandMesh(STRANDS, POINTS, STRAND_GLOW);
-  private readonly radii: Float32Array = new Float32Array(POINTS);
-  private readonly lights: Float32Array = new Float32Array(POINTS);
+  /** One stamp of slices, ready for the texture. */
+  private readonly slices: Uint8Array<ArrayBuffer>;
+
+  /** How far the pitch at each point stands out in the stamp being made. */
+  private readonly stamped: Float32Array = new Float32Array(POINTS);
+
+  /** Row of the last stamp, and the steps since it was made. */
+  private stamp: number = 0;
+  private stampAge: number = STAMP_WAIT;
 
   /** One moment of sound, ready for the texture. */
   private readonly moment: Uint8Array<ArrayBuffer>;
@@ -457,11 +470,8 @@ export class OnixVisualization extends WebGLVisualization {
   private soundTexture: WebGLTexture | null = null;
   private colourTexture: WebGLTexture | null = null;
   private cloudTexture: WebGLTexture | null = null;
+  private sliceTexture: WebGLTexture | null = null;
   private readonly uniforms: Record<string, WebGLUniformLocation | null> = {};
-  private strandProgram: WebGLProgram | null = null;
-  private strandBuffer: WebGLBuffer | null = null;
-  private strandIndices: WebGLBuffer | null = null;
-  private readonly strandUniforms: Record<string, WebGLUniformLocation | null> = {};
 
   /** Set once destroy() runs so a trailing frame cannot touch the released context. */
   private destroyed: boolean = false;
@@ -472,8 +482,7 @@ export class OnixVisualization extends WebGLVisualization {
   /** Row of the texture that holds the latest moment. */
   private row: number = 0;
 
-  /** How far the strands have wound, and the colours have turned. */
-  private wind: number = 0;
+  /** How far the ring and its colours have turned. */
   private turn: number = 0;
 
   /** How far the bass has swollen the disc, 0 to 1. */
@@ -509,6 +518,7 @@ export class OnixVisualization extends WebGLVisualization {
     this.freqArray = new Uint8Array(this.analyser.frequencyBinCount) as Uint8Array<ArrayBuffer>;
     this.decibels = new Float32Array(this.analyser.frequencyBinCount) as Float32Array<ArrayBuffer>;
     this.moment = new Uint8Array(PLACES * RGBA_STRIDE) as Uint8Array<ArrayBuffer>;
+    this.slices = new Uint8Array(POINTS * RGBA_STRIDE) as Uint8Array<ArrayBuffer>;
     this.cloudChart = new Uint8Array(CLOUD_COLUMNS * RGBA_STRIDE) as Uint8Array<ArrayBuffer>;
     this.initGL();
   }
@@ -519,7 +529,7 @@ export class OnixVisualization extends WebGLVisualization {
     this.decibels = new Float32Array(this.analyser.frequencyBinCount) as Float32Array<ArrayBuffer>;
   }
 
-  /** Builds the programs, the shapes they draw, and the textures that hold the sound and the colours. */
+  /** Builds the program, the shape it draws, and the textures that hold the sound and the colours. */
   private initGL(): void {
     const gl: WebGLRenderingContext = this.gl;
 
@@ -529,16 +539,6 @@ export class OnixVisualization extends WebGLVisualization {
     this.quadBuffer = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, this.quadBuffer);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]), gl.STATIC_DRAW);
-
-    this.strandProgram = linkProgram(gl, STRAND_VERTEX_SHADER, STRAND_FRAGMENT_SHADER);
-    for (const key of STRAND_UNIFORMS) this.strandUniforms[key] = gl.getUniformLocation(this.strandProgram, key);
-
-    this.strandBuffer = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.strandBuffer);
-    gl.bufferData(gl.ARRAY_BUFFER, this.mesh.vertices, gl.DYNAMIC_DRAW);
-    this.strandIndices = gl.createBuffer();
-    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.strandIndices);
-    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, this.mesh.indices, gl.STATIC_DRAW);
 
     const silence: Uint8Array = new Uint8Array(PLACES * MOMENTS * RGBA_STRIDE);
     for (let texel: number = 0; texel < silence.length; texel += RGBA_STRIDE) silence[texel + 1] = BYTE_REST;
@@ -550,6 +550,8 @@ export class OnixVisualization extends WebGLVisualization {
       colours.set(ONIX_COLORS_FLAT.subarray(from, from + RGB_STRIDE), colour * RGBA_STRIDE);
     }
     this.colourTexture = this.createWrappingTexture(ONIX_COLOR_COUNT, 1, colours);
+
+    this.sliceTexture = this.createWrappingTexture(POINTS, STAMPS, new Uint8Array(POINTS * STAMPS * RGBA_STRIDE));
 
     this.cloudTexture = this.createWrappingTexture(CLOUD_COLUMNS, 1, this.cloudChart);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
@@ -593,12 +595,10 @@ export class OnixVisualization extends WebGLVisualization {
       this.updateMotion();
     }
 
-    this.layStrands();
     this.render();
-    this.renderStrands();
   }
 
-  /** Moves the ring on toward its next shape, taking a new one from the sound when it gets there. */
+  /** Moves the waveform on toward its next shape, taking a new one from the sound when it gets there. */
   private glideWave(): void {
     if (this.glided >= GLIDE_STEPS) {
       this.glided = 0;
@@ -612,14 +612,9 @@ export class OnixVisualization extends WebGLVisualization {
       const between: number = this.glideFrom[point] + (this.glideTo[point] - this.glideFrom[point]) * share;
       this.wave[point] += (between - this.wave[point]) * GLIDE_EASE;
     }
-
-    // The oldest is written over, which saves making a new one every step.
-    const newest: Float32Array = this.shapes.pop() ?? new Float32Array(POINTS);
-    newest.set(this.wave);
-    this.shapes.unshift(newest);
   }
 
-  /** Reads the next shape for the ring from the sound. */
+  /** Reads the next shape of the waveform from the sound. */
   private takeShape(): void {
     const samples: Uint8Array = this.dataArray;
     if (samples.length === 0) {
@@ -654,7 +649,7 @@ export class OnixVisualization extends WebGLVisualization {
 
     for (let place: number = 0; place < PLACES; place++) {
       const texel: number = place * RGBA_STRIDE;
-      // Turned with the ring, so that the grain of the swirl lines up with the strands it comes from.
+      // Turned with the ring, so that the grain of the swirl keeps pace with its colours.
       const point: number = Math.floor((place / PLACES - this.turn + 1) * POINTS) % POINTS;
       const height: number = BYTE_REST + this.wave[point] * BYTE_REST;
       this.moment[texel] = Math.round(this.loudness[place] * BYTE_MAX);
@@ -710,30 +705,6 @@ export class OnixVisualization extends WebGLVisualization {
     return total / weights;
   }
 
-  /** Works out where every strand runs and how bright it is. */
-  private layStrands(): void {
-    const middle: number = (RING_OUTER + RING_INNER) / 2 + this.bass * RING_SWELL;
-    const weave: number = (RING_OUTER - RING_INNER) / 2 * STRAND_WEAVE;
-
-    for (let strand: number = 0; strand < STRANDS; strand++) {
-      const shape: Float32Array = this.shapes[strand * STRAND_LAG];
-      const size: number = (LEAST_HEIGHT + (strand * HEIGHT_STEP) % HEIGHT_RANGE) * WAVE_REACH;
-      const windings: number = (LEAST_WINDINGS + strand % WINDING_CHOICES) * (strand % 2 === 0 ? 1 : -1);
-      const wound: number = this.wind * (LEAST_WIND_SPEED + WIND_SPEED_STEP * (strand % WIND_SPEED_CHOICES)) + strand * WIND_START;
-
-      for (let point: number = 0; point < POINTS; point++) {
-        const round: number = point / POINTS;
-        const height: number = shape[point] / (1 + 2 * Math.abs(shape[point]));
-        const rest: number = middle + height * size + weave * Math.sin(round * Math.PI * 2 * windings + wound);
-        const place: number = Math.floor((round + this.turn) * PLACES) % PLACES;
-        const blast: number = this.blastAt(rest);
-        this.radii[point] = rest + blast * BLAST_NUDGE;
-        this.lights[point] = STRAND_LIGHT + this.loudness[place] * STRAND_LOUD_LIGHT + blast * STRAND_BEAT_LIGHT;
-      }
-      this.mesh.setStrand(strand, this.radii, this.lights, this.turn);
-    }
-  }
-
   /**
    * Works out how strongly the last blast is felt at a distance from the middle.
    *
@@ -763,7 +734,6 @@ export class OnixVisualization extends WebGLVisualization {
     this.row = (this.row + 1) % MOMENTS;
     this.uploadMoment();
 
-    this.wind = (this.wind + WIND_RATE) % WIND_LOOP;
     this.turn = (this.turn + COLOUR_RATE) % 1;
     this.kick *= BEAT_KEEP;
     this.lull *= LULL_KEEP;
@@ -775,6 +745,7 @@ export class OnixVisualization extends WebGLVisualization {
 
     let bass: number = 0;
     for (let band: number = 0; band < BASS_BANDS; band++) bass += this.levels[band] / BASS_BANDS;
+    this.ageStamps();
     if (this.beat.hear(uncappedBass(this.decibels))) {
       this.kick = 1;
       if (this.sinceBlast >= BLAST_GAP_STEPS) {
@@ -790,6 +761,34 @@ export class OnixVisualization extends WebGLVisualization {
     this.disc += (DISC_REST + DISC_BASS * this.bass + DISC_BEAT * this.kick - this.disc) * DISC_EASE;
   }
 
+  /** Ages the slices on the ring, and stamps new ones when they are due. */
+  private ageStamps(): void {
+    this.stampAge++;
+    if (this.stampAge < STAMP_WAIT) return;
+
+    this.stampAge = 0;
+    this.stamp = (this.stamp + 1) % STAMPS;
+    this.readPitches();
+    ringSlices(this.stamped, SLICE_HEIGHT, SLICE_SPAN, this.slices);
+
+    const gl: WebGLRenderingContext = this.gl;
+    gl.activeTexture(gl.TEXTURE3);
+    gl.bindTexture(gl.TEXTURE_2D, this.sliceTexture);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, this.stamp, POINTS, 1, gl.RGBA, gl.UNSIGNED_BYTE, this.slices);
+  }
+
+  /** Works out how far the pitch at each point round the ring stands out, for the next stamp. */
+  private readPitches(): void {
+    const peaks: number[] = spectrumPeaks(this.decibels, SLICE_BANDS);
+    for (let point: number = 0; point < POINTS; point++) {
+      // Set against the turn of the ring, so that a slice lands where the clouds of the same pitch leave it.
+      const at: number = ((point / POINTS + this.turn) * REPEATS * SLICE_BANDS) % SLICE_BANDS;
+      const band: number = Math.floor(at);
+      const share: number = at - band;
+      this.stamped[point] = peaks[band] + (peaks[(band + 1) % SLICE_BANDS] - peaks[band]) * share;
+    }
+  }
+
   /** Writes this moment into its row of the record. */
   private uploadMoment(): void {
     const gl: WebGLRenderingContext = this.gl;
@@ -798,7 +797,7 @@ export class OnixVisualization extends WebGLVisualization {
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, this.row, PLACES, 1, gl.RGBA, gl.UNSIGNED_BYTE, this.moment);
   }
 
-  /** Draws everything but the strands, applying the fade. */
+  /** Draws everything, applying the fade. */
   private render(): void {
     const gl: WebGLRenderingContext = this.gl;
     if (!this.program) return;
@@ -821,6 +820,10 @@ export class OnixVisualization extends WebGLVisualization {
 
     gl.uniform1i(this.uniforms['uSound'], 0);
     gl.uniform1i(this.uniforms['uClouds'], 2);
+    gl.uniform1i(this.uniforms['uSlices'], 3);
+    gl.uniform1f(this.uniforms['uStamp'], this.stamp);
+    gl.uniform1f(this.uniforms['uStampAge'], this.stampAge);
+    gl.uniform1f(this.uniforms['uShock'], this.blastAt((RING_OUTER + RING_INNER) / 2));
     gl.uniform1i(this.uniforms['uColours'], 1);
     gl.uniform2f(this.uniforms['uSize'], this.width, this.height);
     gl.uniform1f(this.uniforms['uNow'], (this.row + 1) / MOMENTS);
@@ -836,65 +839,21 @@ export class OnixVisualization extends WebGLVisualization {
     gl.drawArrays(gl.TRIANGLES, 0, 6);
   }
 
-  /** Draws the strands over the rest. */
-  private renderStrands(): void {
-    const gl: WebGLRenderingContext = this.gl;
-    if (!this.strandProgram) return;
-
-    gl.useProgram(this.strandProgram);
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.strandBuffer);
-    gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.mesh.vertices);
-    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.strandIndices);
-    this.pointAttribute('aPosition', 2, 0);
-    this.pointAttribute('aPlace', 2, 2);
-    this.pointAttribute('aLight', 1, CORNER_LIGHT);
-
-    gl.uniform1i(this.strandUniforms['uColours'], 1);
-    gl.uniform2f(this.strandUniforms['uSize'], this.width, this.height);
-    gl.uniform1f(this.strandUniforms['uAlpha'], 1 - this.fadeAlpha);
-
-    // Adds the light underneath to the light on top as the shader's own exposure would have.
-    gl.enable(gl.BLEND);
-    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_COLOR);
-    gl.drawElements(gl.TRIANGLES, this.mesh.indices.length, gl.UNSIGNED_SHORT, 0);
-    gl.disable(gl.BLEND);
-  }
-
-  /**
-   * Tells the strand shader where in the buffer to find one of its attributes.
-   *
-   * @param name - Name of the attribute
-   * @param size - Floats in it
-   * @param offset - Floats before it in each corner
-   */
-  private pointAttribute(name: string, size: number, offset: number): void {
-    const gl: WebGLRenderingContext = this.gl;
-    if (!this.strandProgram) return;
-
-    const location: number = gl.getAttribLocation(this.strandProgram, name);
-    gl.enableVertexAttribArray(location);
-    gl.vertexAttribPointer(location, size, gl.FLOAT, false, CORNER_FLOATS * FLOAT_BYTES, offset * FLOAT_BYTES);
-  }
-
   public override destroy(): void {
     this.destroyed = true;
     const gl: WebGLRenderingContext = this.gl;
     if (this.soundTexture) gl.deleteTexture(this.soundTexture);
     if (this.colourTexture) gl.deleteTexture(this.colourTexture);
     if (this.cloudTexture) gl.deleteTexture(this.cloudTexture);
+    if (this.sliceTexture) gl.deleteTexture(this.sliceTexture);
     if (this.quadBuffer) gl.deleteBuffer(this.quadBuffer);
-    if (this.strandBuffer) gl.deleteBuffer(this.strandBuffer);
-    if (this.strandIndices) gl.deleteBuffer(this.strandIndices);
     if (this.program) gl.deleteProgram(this.program);
-    if (this.strandProgram) gl.deleteProgram(this.strandProgram);
     this.soundTexture = null;
     this.colourTexture = null;
     this.cloudTexture = null;
+    this.sliceTexture = null;
     this.quadBuffer = null;
-    this.strandBuffer = null;
-    this.strandIndices = null;
     this.program = null;
-    this.strandProgram = null;
     super.destroy();
   }
 }

@@ -4,7 +4,7 @@
  * Tests cover:
  * - GL setup: program, shader source, textures, failure handling
  * - Sound: where each band lands round the ring, and the record kept of it
- * - Strands: the waveform wrapped into a circle, and how it changes
+ * - Slices: where each pitch makes them round the ring, and when they are stamped
  * - Disc and beats: swell, decay and the blast a beat sets off
  * - Motion: one speed at any frame rate, and no jumps from frame to frame
  * - Fade-out, idling, FFT size changes, destroy
@@ -47,13 +47,13 @@ const STRIDE: number = 4;
 /** Columns in the chart of the clouds. */
 const CLOUD_COLUMNS: number = 512;
 
-/** Strands in the ring, points round each, and numbers to each of the two corners at a point. */
-const STRANDS: number = 9;
-const POINTS: number = 720;
-const CORNER: number = 5;
+/** Points round the ring, and stamps of slices kept. */
+const POINTS: number = 512;
+const STAMPS: number = 64;
 
-/** Steps between one strand and the next. */
-const STRAND_LAG: number = 3;
+/** Steps a stamp lasts, and the steps between two. */
+const STAMP_LIFE: number = 128;
+const STAMP_WAIT: number = 3;
 
 /** Radius of the disc at full size: the logo's proportion of the ring's outer edge. */
 const DISC_RADIUS: number = 0.62 * 0.4286;
@@ -62,9 +62,14 @@ const DISC_RADIUS: number = 0.62 * 0.4286;
 const BLAST_GAP: number = 600;
 const BEAT_STEPS: number = 30;
 
-/** The moment most recently written to the record. */
-function lastUpload(gl: FakeWebGL): RecordedCall {
-  const uploads: RecordedCall[] = gl.callsTo('texSubImage2D').filter((call: RecordedCall): boolean => call.args[4] === PLACES);
+/** The latest write to the texture in one of the units: the sound in 0, the chart of the clouds in 2, the slices in 3. */
+function lastUpload(gl: FakeWebGL, unit: number = 0): RecordedCall {
+  const uploads: RecordedCall[] = [];
+  let active: unknown = gl.context.TEXTURE0;
+  for (const call of gl.calls) {
+    if (call.name === 'activeTexture') active = call.args[0];
+    if (call.name === 'texSubImage2D' && active === gl.context.TEXTURE0 + unit) uploads.push(call);
+  }
   return uploads[uploads.length - 1];
 }
 
@@ -103,19 +108,16 @@ describe('OnixVisualization', (): void => {
 
   const loudness: () => number[] = (): number[] => channel(0);
 
-  /** Distance from the middle at each point round a strand, starting from the start of the waveform. */
-  function radii(strand: number = 0): number[] {
-    const uploads: RecordedCall[] = gl.callsTo('bufferSubData');
-    const corners: Float32Array = uploads[uploads.length - 1].args[2] as Float32Array;
-    return Array.from({length: POINTS}, (_: unknown, point: number): number => {
-      const at: number = (strand * (POINTS + 1) + point) * 2 * CORNER;
-      return Math.hypot((corners[at] + corners[at + CORNER]) / 2, (corners[at + 1] + corners[at + CORNER + 1]) / 2);
-    });
+  /** How far inside a slice each point round the ring is, 0 being an edge. */
+  function insides(): number[] {
+    const texels: Uint8Array = lastUpload(gl, 3).args[8] as Uint8Array;
+    return Array.from({length: POINTS}, (_: unknown, point: number): number => texels[point * STRIDE] - 128);
   }
 
-  /** The largest difference between two sets of radii. */
-  function furthest(one: number[], other: number[]): number {
-    return Math.max(...one.map((radius: number, point: number): number => Math.abs(radius - other[point])));
+  /** Strength of the slice nearest each point round the ring. */
+  function strengths(): number[] {
+    const texels: Uint8Array = lastUpload(gl, 3).args[8] as Uint8Array;
+    return Array.from({length: POINTS}, (_: unknown, point: number): number => texels[point * STRIDE + 1]);
   }
 
   beforeEach((): void => {
@@ -171,7 +173,7 @@ describe('OnixVisualization', (): void => {
     it('drops its shader references once the program has linked', (): void => {
       create();
 
-      expect(gl.callsTo('deleteShader')).toHaveLength(4);
+      expect(gl.callsTo('deleteShader')).toHaveLength(2);
     });
 
     it('uploads a full-screen quad of two triangles', (): void => {
@@ -241,30 +243,15 @@ describe('OnixVisualization', (): void => {
       expect(analyser.spectrumReads).toEqual([]);
     });
 
-    it('draws the view and then the strands over it, straight to the canvas', (): void => {
+    it('draws everything in one pass, straight to the canvas', (): void => {
       const viz: OnixVisualization = createPlaying();
       gl.clear();
 
       viz.draw();
 
-      const order: string[] = gl.calls.map((call: RecordedCall): string => call.name);
       expect(gl.callsTo('drawArrays')).toHaveLength(1);
-      expect(gl.callsTo('drawElements')).toHaveLength(1);
-      expect(order.indexOf('drawElements')).toBeGreaterThan(order.indexOf('drawArrays'));
       expect(gl.callsTo('viewport').map((call: RecordedCall): readonly unknown[] => call.args)).toEqual([[0, 0, WIDTH, HEIGHT]]);
       expect(gl.callsTo('bindFramebuffer')).toEqual([]);
-    });
-
-    it('adds the light of the strands to the view, and stops blending afterwards', (): void => {
-      const viz: OnixVisualization = createPlaying();
-      gl.clear();
-
-      viz.draw();
-
-      const order: string[] = gl.calls.map((call: RecordedCall): string => call.name);
-      expect(gl.callsTo('blendFunc')[0].args).toEqual([gl.context.ONE, gl.context.ONE_MINUS_SRC_COLOR]);
-      expect(order.indexOf('enable')).toBeGreaterThan(order.indexOf('drawArrays'));
-      expect(order.indexOf('disable')).toBeGreaterThan(order.indexOf('drawElements'));
     });
 
     it('follows the view when it is resized', (): void => {
@@ -324,133 +311,132 @@ describe('OnixVisualization', (): void => {
     });
   });
 
-  describe('strands', (): void => {
-    /** Middle of the ring, and how far the winding alone may take a strand from it. */
-    const MIDDLE: number = 0.62 * (1 + 0.714) / 2;
-    const WINDING: number = 0.62 * (1 - 0.714) / 2 * 0.4;
+  describe('slices', (): void => {
+    /** Bins of the spectrum that a bass, a middle and a treble note fall in. */
+    const NOTES: readonly number[] = [6, 40, 300];
 
-    /** A steady note of five waves to the stretch shown, starting part of the way through. */
-    function note(shift: number, loudness: number = 100): AnalyserFill {
-      return (index: number): number => 128 + Math.round(loudness * Math.sin((index + shift) / 2047 / 0.14 * 5 * Math.PI * 2));
+    /** Even sound with notes standing out from it. */
+    function notes(bins: readonly number[], height: number = 60): AnalyserFill {
+      return (bin: number): number => 120 + (bins.includes(bin) ? height : 0);
     }
 
-    /** How many times a strand comes up through the middle of the ring. */
-    function waves(strand: number): number {
-      const round: number[] = radii(strand);
-      return round.filter((radius: number, point: number): boolean =>
-        radius < MIDDLE && round[(point + 1) % POINTS] >= MIDDLE).length;
+    /** How many slices there are round the ring. */
+    function slices(): number {
+      const round: number[] = insides();
+      return round.filter((inside: number, point: number): boolean => inside <= 0 && round[(point + 1) % POINTS] > 0).length;
     }
 
-    it('wind closely round a circle in silence', (): void => {
-      createPlaying().draw();
-
-      for (let strand: number = 0; strand < STRANDS; strand++) {
-        for (const radius of radii(strand)) expect(Math.abs(radius - MIDDLE)).toBeLessThan(WINDING + 0.001);
+    /** The steps at which slices were stamped, over a number of them. */
+    function stampSteps(viz: OnixVisualization, steps: number, beatEvery: number): number[] {
+      const stamped: number[] = [];
+      for (let step: number = 0; step < steps; step++) {
+        analyser.spectrum = step % beatEvery === 0 ? BASS_HEAVY_SPECTRUM : SILENT_SPECTRUM;
+        play(viz, 1);
+        if (gl.uniformValue('uStampAge') === 0) stamped.push(step);
       }
-    });
+      return stamped;
+    }
 
-    it('each show the waveform twice round', (): void => {
-      analyser.waveform = note(0);
-
+    it('are not there in silence', (): void => {
       play(createPlaying(), 60);
 
-      for (let strand: number = 0; strand < STRANDS; strand++) expect(waves(strand)).toBe(10);
+      expect(slices()).toBe(0);
+      expect(new Set(strengths())).toEqual(new Set([0]));
     });
 
-    it('swing further for louder sound, but never as far as the disc', (): void => {
-      const swing: () => number = (): number => Math.max(...radii()) - Math.min(...radii());
+    it('show bass, middle and treble alike, twice round', (): void => {
+      analyser.spectrum = notes(NOTES);
+
+      play(createPlaying(), 1);
+
+      expect(slices()).toBe(NOTES.length * 2);
+      const round: number[] = insides();
+      for (let point: number = 0; point < POINTS / 2; point++) expect(round[point + POINTS / 2]).toBe(round[point]);
+    });
+
+    it('run up the range of pitch round each half', (): void => {
+      const places: number[] = NOTES.map((bin: number): number => {
+        analyser.spectrum = notes([bin]);
+        play(createPlaying(), 1);
+        const half: number[] = insides().slice(0, POINTS / 2);
+        return half.indexOf(Math.max(...half));
+      });
+
+      expect(places[0]).toBeLessThan(POINTS / 8);
+      expect(places[1]).toBeGreaterThan(places[0] + 40);
+      expect(places[2]).toBeGreaterThan(places[1] + 40);
+    });
+
+    it('are stronger for notes that stand out more', (): void => {
+      const strongest: (height: number) => number = (height: number): number => {
+        analyser.spectrum = notes(NOTES, height);
+        play(createPlaying(), 1);
+        return Math.max(...strengths());
+      };
+
+      expect(strongest(40)).toBeGreaterThan(strongest(5) * 1.5);
+    });
+
+    it('are taller for notes that stand out more', (): void => {
+      analyser.spectrum = (bin: number): number => 120 + (bin === 6 ? 15 : bin === 300 ? 60 : 0);
+
+      play(createPlaying(), 1);
+
+      const texels: Uint8Array = lastUpload(gl, 3).args[8] as Uint8Array;
+      const round: number[] = insides();
+      const tallnesses: Set<number> = new Set(round.flatMap((inside: number, point: number): number[] => inside > 0 ? [texels[point * STRIDE + 2]] : []));
+      expect(tallnesses.size).toBe(2);
+      expect(Math.max(...tallnesses)).toBeGreaterThan(Math.min(...tallnesses) * 1.5);
+    });
+
+    it('stay where the clouds of the same pitch leave the ring, however far it has turned', (): void => {
       const viz: OnixVisualization = createPlaying();
-      analyser.waveform = note(0, 30);
-      play(viz, 60);
-      const quiet: number = swing();
+      play(viz, 625 - 1);
+      analyser.spectrum = notes([6]);
+      play(viz, STAMP_WAIT);
 
-      analyser.waveform = note(0, 127);
-      play(viz, 60);
-
-      expect(swing()).toBeGreaterThan(quiet * 1.5);
-      for (let strand: number = 0; strand < STRANDS; strand++) expect(Math.min(...radii(strand))).toBeGreaterThan(DISC_RADIUS);
+      const half: number[] = insides().slice(0, POINTS / 2);
+      const deepest: number = half.indexOf(Math.max(...half));
+      const stampedAt: number = gl.uniformValue('uTurn') - gl.uniformValue('uStampAge') * 0.0004;
+      const place: number = (deepest / POINTS + stampedAt) % 0.5;
+      expect(place).toBeLessThan(0.125);
     });
 
-    it('stay centred on the circle when the bass leans the waveform one way', (): void => {
-      // A slope right across the stretch shown.
-      analyser.waveform = (index: number): number => Math.min(255, index / 4);
-
-      play(createPlaying(), 60);
-
-      const round: number[] = radii();
-      const average: number = round.reduce((sum: number, radius: number): number => sum + radius, 0) / POINTS;
-      // Left alone, it would stand off by several times this much.
-      expect(Math.abs(average - MIDDLE)).toBeLessThan(0.06);
-    });
-
-    it('join up with their own start, with no step', (): void => {
-      analyser.waveform = (index: number): number => 128 + Math.round(100 * Math.sin(index / 25));
-
-      play(createPlaying(), 60);
-
-      const round: number[] = radii();
-      const steps: number[] = round.map((radius: number, point: number): number => Math.abs(radius - round[(point + 1) % POINTS]));
-      const joins: number[] = [POINTS / 2 - 1, POINTS - 1];
-      const elsewhere: number[] = steps.filter((_: number, point: number): boolean => !joins.includes(point));
-      for (const join of joins) expect(steps[join]).toBeLessThanOrEqual(Math.max(...elsewhere));
-      expect(Math.max(...elsewhere)).toBeLessThan(0.03);
-    });
-
-    it('hold a steady note still, wherever in the wave each frame happens to start', (): void => {
+    it('never change shape once stamped, however the sound changes', (): void => {
       const viz: OnixVisualization = createPlaying();
-      analyser.waveform = note(0);
-      play(viz, 60);
-      const before: number[] = radii();
+      analyser.spectrum = notes(NOTES);
+      play(viz, 1);
+      const stamped: number[] = insides();
+      gl.clear();
 
-      for (let frame: number = 1; frame <= 30; frame++) {
-        analyser.waveform = note(frame * 37);
+      for (let frame: number = 0; frame < STAMP_WAIT - 1; frame++) {
+        analyser.spectrum = notes([5 + frame * 10], 20);
         play(viz, 1);
       }
 
-      expect(furthest(radii(), before)).toBeLessThan(0.03);
+      expect(stamped.some((inside: number): boolean => inside > 0)).toBe(true);
+      expect(lastUpload(gl, 3)).toBeUndefined();
     });
 
-    it('take a new shape several times a second, gliding to it without a jump', (): void => {
+    it.each([20, Infinity])('are stamped twenty times a second, evenly, with a beat every %s steps', (beatEvery: number): void => {
+      const steps: number[] = stampSteps(createPlaying(), 60, beatEvery);
+
+      expect(steps).toEqual(Array.from({length: 20}, (_: unknown, index: number): number => index * STAMP_WAIT));
+    });
+
+    it('always have time to bleed away before their place is needed', (): void => {
       const viz: OnixVisualization = createPlaying();
-      play(viz, 20);
-      analyser.waveform = note(0);
-      let before: number[] = radii();
-      for (let frame: number = 0; frame < 30; frame++) {
-        play(viz, 1);
-        const now: number[] = radii();
-        expect(furthest(now, before)).toBeLessThan(0.03);
-        before = now;
+      const rows: number[] = [];
+      for (let stamp: number = 0; stamp <= STAMPS; stamp++) {
+        play(viz, STAMP_WAIT);
+        const row: number = gl.uniformValue('uStamp');
+        expect(lastUpload(gl, 3).args[3]).toBe(row);
+        rows.push(row);
       }
 
-      expect(waves(0)).toBe(10);
-    });
-
-    it('pass a change of shape from one to the next', (): void => {
-      const viz: OnixVisualization = createPlaying();
-      play(viz, 40);
-      const still: number[][] = [radii(0), radii(STRANDS - 1)];
-      // The next shape is taken within nine steps.
-      analyser.waveform = note(0);
-
-      play(viz, 16);
-
-      expect(furthest(radii(0), still[0])).toBeGreaterThan(0.08);
-      expect(furthest(radii(STRANDS - 1), still[1])).toBeLessThan(0.02);
-
-      play(viz, STRAND_LAG * STRANDS);
-      expect(furthest(radii(STRANDS - 1), still[1])).toBeGreaterThan(0.08);
-    });
-
-    it('turn with the colours', (): void => {
-      const viz: OnixVisualization = createPlaying();
-      play(viz, 625);
-
-      expect(gl.uniformValue('uTurn')).toBeCloseTo(0.25, 6);
-      const uploads: RecordedCall[] = gl.callsTo('bufferSubData');
-      const corners: Float32Array = uploads[uploads.length - 1].args[2] as Float32Array;
-      // The start of each has gone from the right to the bottom.
-      expect(corners[0]).toBeCloseTo(0, 1);
-      expect(corners[1]).toBeLessThan(-0.4);
+      expect(new Set(rows).size).toBe(STAMPS);
+      expect(rows[STAMPS]).toBe(rows[0]);
+      expect(STAMPS * STAMP_WAIT).toBeGreaterThanOrEqual(STAMP_LIFE);
     });
 
     it('still go all the way round at the smallest FFT', (): void => {
@@ -463,15 +449,14 @@ describe('OnixVisualization', (): void => {
       expect(analyser.waveformReads[0]).toBe(256);
       expect(analyser.spectrumReads[0]).toBe(128);
       expect(gl.invalidCalls()).toEqual([]);
-      expect(radii().every((radius: number): boolean => radius > DISC_RADIUS && radius < 1)).toBe(true);
     });
 
-    it('settle into a circle when the analyser reports no samples', (): void => {
+    it('are not there when the analyser reports no samples', (): void => {
       analyser.fftSize = 0;
 
       createPlaying().draw();
 
-      for (const radius of radii()) expect(Math.abs(radius - MIDDLE)).toBeLessThan(WINDING + 0.001);
+      expect(slices()).toBe(0);
       expect(gl.invalidCalls()).toEqual([]);
     });
   });
@@ -639,8 +624,7 @@ describe('OnixVisualization', (): void => {
 
     /** Thickness of the cloud at each distance from the ring, as last charted. */
     function thicknesses(): number[] {
-      const charts: RecordedCall[] = gl.callsTo('texSubImage2D').filter((call: RecordedCall): boolean => call.args[4] === CLOUD_COLUMNS);
-      const chart: Uint8Array = charts[charts.length - 1].args[8] as Uint8Array;
+      const chart: Uint8Array = lastUpload(gl, 2).args[8] as Uint8Array;
       return Array.from({length: CLOUD_COLUMNS}, (_: unknown, column: number): number => chart[column * STRIDE + 2]);
     }
 
@@ -683,18 +667,21 @@ describe('OnixVisualization', (): void => {
       expect(gl.uniformValue('uForce')).toBeCloseTo(1, 6);
     });
 
-    it('nudge the strands outward as they pass', (): void => {
+    it('are felt by the ring as they pass, and not before or after', (): void => {
       const viz: OnixVisualization = createPlaying();
-      play(viz, 60);
-      const before: number[] = radii();
+      const shocks: number[] = [];
       thump(viz);
+      for (let step: number = 0; step < 60; step++) {
+        shocks.push(gl.uniformValue('uShock'));
+        play(viz, 1);
+      }
 
-      // Just long enough for the front to reach the ring.
-      play(viz, 8);
-
-      const outward: number = radii().reduce((sum: number, radius: number, point: number): number => sum + radius - before[point], 0) / POINTS;
-      expect(outward).toBeGreaterThan(0.01);
-      expect(outward).toBeLessThan(0.06);
+      const strongest: number = shocks.indexOf(Math.max(...shocks));
+      expect(strongest).toBeGreaterThan(4);
+      expect(strongest).toBeLessThan(12);
+      expect(shocks[strongest]).toBeGreaterThan(0.25);
+      expect(shocks[0]).toBeLessThan(0.01);
+      expect(shocks[59]).toBeLessThan(0.01);
     });
   });
 
@@ -765,9 +752,9 @@ describe('OnixVisualization', (): void => {
 
       viz.destroy();
 
-      expect(gl.callsTo('deleteTexture')).toHaveLength(3);
-      expect(gl.callsTo('deleteBuffer')).toHaveLength(3);
-      expect(gl.callsTo('deleteProgram')).toHaveLength(2);
+      expect(gl.callsTo('deleteTexture')).toHaveLength(4);
+      expect(gl.callsTo('deleteBuffer')).toHaveLength(1);
+      expect(gl.callsTo('deleteProgram')).toHaveLength(1);
       expect(gl.callsTo('loseContext')).toHaveLength(1);
     });
 

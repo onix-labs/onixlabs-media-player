@@ -571,7 +571,7 @@ export const VISUALIZATION_OPTIONS: readonly VisualizationOption[] = [
   // Signature category
   {value: 'water', label: 'Signature : Reactor', description: 'Concentric glowing tower wrapped in spiralling frequency rings'},
   {value: 'spotlight', label: 'Signature : Spotlight', description: 'Concentric tower wrapped in counter-spinning frequency rings'},
-  {value: 'onix', label: 'Signature : Onix', description: 'The ONIXLabs orb: a white disc in a woven ring of colour, with the sound swirling off it'},
+  {value: 'onix', label: 'Signature : Onix', description: 'The ONIXLabs orb: a white disc in a ring of coloured slices, with the sound swirling off it'},
   // Nostalgia category
   {value: 'ambience-zoom', label: 'Nostalgia : Twirl', description: 'Rotating zoom about the centre'},
   {value: 'ambience-stretch', label: 'Nostalgia : Warp', description: 'Cubic radial distortion'},
