@@ -50,7 +50,7 @@ Play your music with stunning real-time visualizations. ONIXPlayer supports MP3,
 
 * **Ripple** — The sound wave running down a stack of growing rings, in colours that drift and jump on the beat
 
-* **Pulsar** — Mirrored curved waveforms wrapping a pulsing central circle; bass hits either reverse the spin or jump the palette and invert the waveforms
+* **Pulsar** — Mirrored curved waveforms wrapping a pulsing central circle; bass hits either reverse the spin or jump the palette with a flash of white that fades back to black
 
 * **Galaxy** — Curved arms from the centre, each as long as its band is loud
 
