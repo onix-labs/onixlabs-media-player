@@ -36,7 +36,7 @@ import {VIDEO_ADJUSTMENT_PRESETS, VIDEO_ADJ_CUSTOM_PRESET, NEUTRAL_VIDEO_ADJUSTM
  * - pulsar: Pulsing concentric rings with curved waveforms (nostalgia category)
  * - water: Reactor - concentric tower wrapped in frequency rings (signature category)
  * - spotlight: Concentric tower wrapped in counter-spinning rings (signature category)
- * - singularity: Split waveform bent like a lens by waves rolling out from the centre (signature category)
+ * - singularity: Split waveform bent like a lens by waves rolling out from the centre (nostalgia category)
  * - infinity: Dual orbiting circles with spectrum cycling
  */
 
@@ -464,24 +464,22 @@ export const VISUALIZATION_METADATA: readonly VisualizationMetadata[] = [
   {id: 'modern', name: 'Modern', category: 'Bars & Waves'},
   {id: 'tunnel', name: 'Plasma', category: 'Bars & Waves'},
   {id: 'neon', name: 'Neon', category: 'Bars & Waves'},
-  {id: 'hawking', name: 'Hawking', category: 'Bars & Waves'},
-  {id: 'onix', name: 'Onix', category: 'Bars & Waves'},
+  {id: 'dot-plane', name: 'Dot Plane', category: 'Bars & Waves'},
   // Signature category
   {id: 'spotlight', name: 'Spotlight', category: 'Signature'},
   {id: 'water', name: 'Reactor', category: 'Signature'},
-  {id: 'singularity', name: 'Singularity', category: 'Signature'},
+  {id: 'onix', name: 'Onix', category: 'Signature'},
   {id: 'infinity', name: 'Infinity', category: 'Bars & Waves'},
   // Nostalgia category
   {id: 'ambience-zoom', name: 'Twirl', category: 'Nostalgia'},
   {id: 'ambience-stretch', name: 'Warp', category: 'Nostalgia'},
   {id: 'ambience-ripple', name: 'Ripple', category: 'Nostalgia'},
   {id: 'pulsar', name: 'Pulsar', category: 'Nostalgia'},
-  {id: 'hallucia', name: 'Hallucia', category: 'Nostalgia'},
-  {id: 'scribble', name: 'Scribble', category: 'Nostalgia'},
   {id: 'galaxy', name: 'Galaxy', category: 'Nostalgia'},
-  {id: 'lightning', name: 'Lightning', category: 'Nostalgia'},
-  {id: 'dot-plane', name: 'Dot Plane', category: 'Nostalgia'},
   {id: 'strawberryaid', name: 'Strawberryaid', category: 'Nostalgia'},
+  {id: 'kaleido', name: 'Kaleido', category: 'Nostalgia'},
+  {id: 'singularity', name: 'Psychedelic 70s', category: 'Nostalgia'},
+  {id: 'hallucia', name: 'Oil Slick', category: 'Nostalgia'},
   // Simple category
   {id: 'blank', name: 'Blank', category: 'Simple'},
   {id: 'logo', name: 'Logo', category: 'Simple'},
@@ -569,23 +567,21 @@ export const VISUALIZATION_OPTIONS: readonly VisualizationOption[] = [
   {value: 'tunnel', label: 'Bars & Waves : Plasma', description: 'Dual waveforms with plasma zoom effect'},
   {value: 'infinity', label: 'Bars & Waves : Infinity', description: 'Dual orbiting circles with spectrum cycling'},
   {value: 'neon', label: 'Bars & Waves : Neon', description: 'Rotating cyan/magenta waveforms'},
-  {value: 'hawking', label: 'Bars & Waves : Hawking', description: 'Spiked circular waveforms emitting particles outward'},
-  {value: 'onix', label: 'Bars & Waves : Onix', description: 'ONIXLabs logo with pulsating rings'},
+  {value: 'dot-plane', label: 'Bars & Waves : Dot Plane', description: 'A tilted field of dots pushed up by the spectrum, bouncing away into the distance in turning colours'},
   // Signature category
   {value: 'water', label: 'Signature : Reactor', description: 'Concentric glowing tower wrapped in spiralling frequency rings'},
   {value: 'spotlight', label: 'Signature : Spotlight', description: 'Concentric tower wrapped in counter-spinning frequency rings'},
-  {value: 'singularity', label: 'Signature : Singularity', description: 'A split waveform bleeding away, bent by waves rolling out from the centre'},
+  {value: 'onix', label: 'Signature : Onix', description: 'ONIXLabs logo with pulsating rings'},
   // Nostalgia category
   {value: 'ambience-zoom', label: 'Nostalgia : Twirl', description: 'Rotating zoom about the centre'},
   {value: 'ambience-stretch', label: 'Nostalgia : Warp', description: 'Cubic radial distortion'},
   {value: 'ambience-ripple', label: 'Nostalgia : Ripple', description: 'The sound wave running down a stack of growing rings, in colours that jump on the beat'},
   {value: 'pulsar', label: 'Nostalgia : Pulsar', description: 'Pulsing concentric rings with curved waveforms'},
-  {value: 'hallucia', label: 'Nostalgia : Hallucia', description: 'Spectral differential rotation winding bands into spiral filaments'},
-  {value: 'scribble', label: 'Nostalgia : Scribble', description: 'One looping line, each loop thrown outward by its band'},
   {value: 'galaxy', label: 'Nostalgia : Galaxy', description: 'Curved arms from the centre, each as long as its band is loud'},
-  {value: 'lightning', label: 'Nostalgia : Lightning', description: 'Jagged arms kicked aside by the spectrum'},
-  {value: 'dot-plane', label: 'Nostalgia : Dot Plane', description: 'A tilted field of dots pushed up by the spectrum'},
   {value: 'strawberryaid', label: 'Nostalgia : Strawberryaid', description: 'A beating ring and a jagged bolt drawn out in a twisting stretch'},
+  {value: 'kaleido', label: 'Nostalgia : Kaleido', description: 'A six-armed figure bent by the spectrum, taking a new random shape on every beat, in turning colours'},
+  {value: 'singularity', label: 'Nostalgia : Psychedelic 70s', description: 'A split waveform bleeding away, bent by waves rolling out from the centre'},
+  {value: 'hallucia', label: 'Nostalgia : Oil Slick', description: 'Shimmering oil on dark water, welling up wherever the sound is loud'},
   // Simple category
   {value: 'blank', label: 'Simple : Blank', description: 'Renders nothing'},
   {value: 'logo', label: 'Simple : Logo', description: 'The ONIXPlayer logo, centred'},

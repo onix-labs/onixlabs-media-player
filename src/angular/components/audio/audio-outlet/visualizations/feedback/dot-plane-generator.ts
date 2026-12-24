@@ -15,6 +15,12 @@ const PEAK_HEIGHT: number = 11;
 /** Speed a falling dot gains each step, in grid spacings. */
 const GRAVITY: number = 0.004;
 
+/** Share of its speed a dot keeps when it bounces, which takes it back to under half the height it fell from. */
+const BOUNCE: number = 0.68;
+
+/** Slowest speed that still bounces. Anything less would be a tremble, so the dot settles. */
+const SETTLING_SPEED: number = 0.03;
+
 /** Camera height over its distance. */
 const CAMERA_SLOPE: number = 0.55;
 
@@ -50,7 +56,8 @@ const DOT_RADIUS: number = 0.0085;
  * Bass runs down the middle and treble out to both sides, so the plane is balanced.
  *
  * The nearest row is live. Every few steps it is released, and from then on its
- * dots fall back under gravity while newer rows push it away from the viewer.
+ * dots fall under gravity while newer rows push it away from the viewer. They
+ * bounce where they land, lower each time, which carries the sound on to the far edge.
  */
 export class DotPlaneGenerator implements SurfaceGenerator {
   private readonly size: number;
@@ -80,10 +87,18 @@ export class DotPlaneGenerator implements SurfaceGenerator {
 
   private dropReleasedRows(): void {
     for (let dot: number = 0; dot < this.heights.length; dot++) {
-      if (Math.floor(dot / this.size) === this.liveRow || this.heights[dot] <= 0) continue;
+      const settled: boolean = this.heights[dot] <= 0 && this.speeds[dot] === 0;
+      if (Math.floor(dot / this.size) === this.liveRow || settled) continue;
       this.speeds[dot] += GRAVITY;
-      this.heights[dot] = Math.max(0, this.heights[dot] - this.speeds[dot]);
+      this.heights[dot] -= this.speeds[dot];
+      if (this.heights[dot] <= 0) this.land(dot);
     }
+  }
+
+  /** Sends a dot that has reached the plane back up, or settles it if it has too little speed left. */
+  private land(dot: number): void {
+    this.heights[dot] = 0;
+    this.speeds[dot] = this.speeds[dot] > SETTLING_SPEED ? -this.speeds[dot] * BOUNCE : 0;
   }
 
   private raiseLiveRow(bins: Uint8Array): void {

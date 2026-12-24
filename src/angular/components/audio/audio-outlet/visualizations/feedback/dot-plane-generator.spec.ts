@@ -66,6 +66,41 @@ describe('DotPlaneGenerator', (): void => {
     expect(Array.from(settled.vertices)).toEqual(Array.from(untouched.vertices));
   });
 
+  describe('bounce', (): void => {
+    /** Steps the first row takes to cross the plane. */
+    const CROSSING: number = 118;
+
+    /** How far above a flat plane the first dot is drawn at each step, when only its own row had sound. */
+    function heightsAfter(level: number): number[] {
+      const generator: DotPlaneGenerator = new DotPlaneGenerator([40]);
+      const flat: DotPlaneGenerator = new DotPlaneGenerator([40]);
+      const silence: SurfaceFrame = frameAt(0);
+      const sound: SurfaceFrame = frameAt(level);
+      // The first row is live for three steps, and its first dot sits first in the mesh.
+      return Array.from({length: CROSSING}, (_: unknown, count: number): number =>
+        step(generator, count < 3 ? sound : silence).vertices[1] - step(flat, silence).vertices[1]);
+    }
+
+    it('sends a dot back up where it lands, to less than half the height each time', (): void => {
+      // Quiet enough to fit a fall and two whole hops into the crossing.
+      const heights: number[] = heightsAfter(145);
+      const peaks: number[] = [heights[0], ...heights.filter((height: number, at: number): boolean =>
+        at > 3 && height > heights[at - 1] && height >= (heights[at + 1] ?? Infinity))];
+
+      expect(peaks.length).toBeGreaterThanOrEqual(3);
+      for (let hop: number = 1; hop < peaks.length; hop++) {
+        expect(peaks[hop]).toBeGreaterThan(0);
+        expect(peaks[hop]).toBeLessThan(peaks[hop - 1] / 2);
+      }
+    });
+
+    it('still has a loud row moving in the far part of the plane', (): void => {
+      const heights: number[] = heightsAfter(255);
+
+      expect(Math.max(...heights.slice(CROSSING * 0.7))).toBeGreaterThan(heights[0] * 0.25);
+    });
+  });
+
   it('falls back to its own defaults when the stage gives no parameters', (): void => {
     const loud: SurfaceFrame = frameAt(255);
 

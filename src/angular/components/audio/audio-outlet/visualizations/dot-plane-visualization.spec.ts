@@ -30,10 +30,10 @@ describe('DotPlaneVisualization', (): void => {
     fakes.restore();
   });
 
-  it('is a feedback visualization filed under Nostalgia', (): void => {
+  it('is a feedback visualization filed under Bars & Waves', (): void => {
     expect(viz).toBeInstanceOf(FeedbackVisualization);
     expect(viz.name).toBe('Dot Plane');
-    expect(viz.category).toBe('Nostalgia');
+    expect(viz.category).toBe('Bars & Waves');
   });
 
   it('draws its figure while there is sound', (): void => {

@@ -18,6 +18,7 @@ const WHEEL_DEGREES: number = 360;
  */
 export class PaletteCycle {
   private readonly source: Uint8Array;
+  private readonly drift: number;
   private readonly current: Uint8Array;
   private readonly previous: Uint8Array;
 
@@ -30,8 +31,13 @@ export class PaletteCycle {
   /** How much of the colours from before the jump still shows, 0 to 1. */
   private previousShare: number = 0;
 
-  public constructor(palette: Uint8Array) {
+  /**
+   * @param palette - The colours to start from, as packed RGB
+   * @param drift - Degrees the hue drifts each second
+   */
+  public constructor(palette: Uint8Array, drift: number = DRIFT_PER_SECOND) {
     this.source = palette;
+    this.drift = drift;
     this.current = new Uint8Array(palette.length);
     this.previous = new Uint8Array(palette.length);
   }
@@ -44,7 +50,7 @@ export class PaletteCycle {
    * @returns The palette to show, which the next call overwrites
    */
   public update(seconds: number, jump: boolean): Uint8Array {
-    this.hue = (this.hue + DRIFT_PER_SECOND * seconds) % WHEEL_DEGREES;
+    this.hue = (this.hue + this.drift * seconds) % WHEEL_DEGREES;
     this.previousShare = Math.max(0, this.previousShare - seconds / JUMP_FADE_SECONDS);
 
     if (jump) {

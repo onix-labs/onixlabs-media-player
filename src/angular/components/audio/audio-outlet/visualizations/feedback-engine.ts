@@ -24,11 +24,11 @@ import {BoltGenerator} from './feedback/bolt-generator';
 import {DotPlaneGenerator} from './feedback/dot-plane-generator';
 import {GalaxyGenerator} from './feedback/galaxy-generator';
 import {GlowGenerator} from './feedback/glow-generator';
-import {LightningGenerator} from './feedback/lightning-generator';
+import {KaleidoGenerator} from './feedback/kaleido-generator';
 import {FeedbackSurface} from './feedback/feedback-surface';
 import {PulseRingGenerator} from './feedback/pulse-ring-generator';
+import {PaletteCycle} from './feedback/palette-cycle';
 import {ReactorBeat} from './feedback/reactor-beat';
-import {ScribbleGenerator} from './feedback/scribble-generator';
 import {StepClock} from './feedback/step-clock';
 import type {SurfaceFrame} from './feedback/surface-frame';
 import type {SurfaceGenerator} from './feedback/surface-generator';
@@ -67,6 +67,9 @@ const PALETTE_HEX_STRIDE: number = 6;
 
 /** Radix used to read the palette hex strings. */
 const HEX_RADIX: number = 16;
+
+/** Milliseconds in a second. */
+const MS_PER_SECOND: number = 1000;
 
 /** Largest value of a colour channel. */
 const CHANNEL_MAX: number = 255;
@@ -593,17 +596,6 @@ export const WARP_BODIES: Readonly<Record<string, string>> = {
     r2 = r - size.x * p2 * r / (length(size) * 0.5);
   `,
 
-  /**
-   * Part the surface about a ring a quarter of the width out. Outside it
-   * everything leaves and turns one way; inside, it falls in and turns the other.
-   */
-  Thingus: `
-    float quarter = size.x * 0.25;
-    float parting = (quarter - r) / (quarter * 3.0);
-    th2 = th + p1 * parting;
-    r2 = r + size.x * p2 * parting;
-  `,
-
   /** Shear neighbouring rings against each other: dbl1 waves of dbl2 radians. */
   Twirlocity: `
     th2 = th + p2 * sin(p1 * 3.14159265 * r / (size.y * 0.5));
@@ -711,6 +703,9 @@ export interface FeedbackSpec extends FeedbackLayer {
    * flash only shows on a preset with an overlay.
    */
   readonly reactorBeat?: boolean;
+
+  /** Degrees every colour turns round the wheel each second. Ignored with {@link reactorBeat}, which has its own. */
+  readonly hueTurn?: number;
 }
 
 /** A layer with what it needs to run. */
@@ -726,9 +721,8 @@ interface RunningLayer {
 const GEOMETRY_GENERATORS: ReadonlyMap<string, SurfaceGeneratorConstructor> =
   new Map<string, SurfaceGeneratorConstructor>([
     ['DotPlane', DotPlaneGenerator],
-    ['Scribble', ScribbleGenerator],
     ['Galaxy', GalaxyGenerator],
-    ['Lightning', LightningGenerator],
+    ['Kaleido', KaleidoGenerator],
     ['PulseRing', PulseRingGenerator],
     ['Bolt', BoltGenerator],
     ['WaveLine', WaveLineGenerator],
@@ -856,6 +850,12 @@ export abstract class FeedbackVisualization extends WebGLVisualization {
   /** Colours, spin and flash, for the presets that take them from the beat. */
   private readonly beat: ReactorBeat | null;
 
+  /** Colours that turn steadily, for the presets that ask for it. */
+  private readonly turningColours: PaletteCycle | null;
+
+  /** When the colours were last turned, in milliseconds. Null before the first frame. */
+  private lastColourTurn: number | null = null;
+
   /** The palette as the texture holds it. */
   private readonly paletteTexels: Uint8Array = new Uint8Array(PALETTE_SIZE * RGBA_STRIDE);
 
@@ -903,6 +903,7 @@ export abstract class FeedbackVisualization extends WebGLVisualization {
     this.name = spec.name;
     this.category = spec.category;
     this.beat = spec.reactorBeat ? new ReactorBeat(spec.palette) : null;
+    this.turningColours = spec.hueTurn !== undefined && !this.beat ? new PaletteCycle(spec.palette, spec.hueTurn) : null;
     this.geometry = buildGeometry(layersOf(spec).flatMap((layer: FeedbackLayer): readonly GeneratorStage[] => [...layer.pre, ...layer.post]));
     this.samples = new Uint8Array(this.analyser.fftSize) as Uint8Array<ArrayBuffer>;
     this.bins = new Uint8Array(this.analyser.frequencyBinCount) as Uint8Array<ArrayBuffer>;
@@ -1012,17 +1013,26 @@ export abstract class FeedbackVisualization extends WebGLVisualization {
     );
   }
 
-  /** Moves the beat's effects on, and puts its colours on the graphics card. */
-  private updateBeat(): void {
-    if (!this.beat) return;
+  /** Moves the preset's changing colours on, and puts them on the graphics card. */
+  private updateColours(): void {
+    const palette: Uint8Array | undefined = this.beat?.update(this.bins, performance.now()) ?? this.turnColours();
+    if (!palette) return;
 
     const gl: WebGLRenderingContext = this.gl;
-    this.packPalette(this.beat.update(this.bins, performance.now()));
+    this.packPalette(palette);
     gl.bindTexture(gl.TEXTURE_2D, this.paletteTexture);
     gl.texSubImage2D(
       gl.TEXTURE_2D, 0, 0, 0, PALETTE_SIZE, 1,
       gl.RGBA, gl.UNSIGNED_BYTE, this.paletteTexels
     );
+  }
+
+  /** Turns the colours by the time since they were last turned. */
+  private turnColours(): Uint8Array | undefined {
+    const now: number = performance.now();
+    const seconds: number = (now - (this.lastColourTurn ?? now)) / MS_PER_SECOND;
+    this.lastColourTurn = now;
+    return this.turningColours?.update(seconds, false);
   }
 
   /**
@@ -1138,7 +1148,7 @@ export abstract class FeedbackVisualization extends WebGLVisualization {
       const due: number = running.clock.due(now);
       for (let step: number = 0; step < due; step++) this.stepLayer(running);
     }
-    this.updateBeat();
+    this.updateColours();
     this.present();
   }
 

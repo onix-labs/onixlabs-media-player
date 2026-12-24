@@ -24,6 +24,13 @@ describe('PaletteCycle', (): void => {
     expect(after(0.25)).toEqual([255, 255, 0]);
   });
 
+  it('drifts at the pace it is given', (): void => {
+    cycle = new PaletteCycle(RED, 30);
+
+    expect(after(2)).toEqual([255, 255, 0]);
+    expect(after(2)).toEqual([0, 255, 0]);
+  });
+
   it('jumps across the wheel, fading the old colours out', (): void => {
     const start: number[] = after(0, true);
     const middle: number[] = after(1.5);

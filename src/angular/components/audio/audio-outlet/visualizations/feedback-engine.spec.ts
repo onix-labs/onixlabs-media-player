@@ -712,7 +712,7 @@ describe('feedback engine', (): void => {
       expect(warps()).toBe(5);
     });
 
-    it.each(['DotPlane', 'Scribble', 'Galaxy', 'Lightning', 'PulseRing', 'Bolt', 'WaveLine', 'Glow', 'WaveRing'])('draws the %s figure as triangles on the surface', (kind: string): void => {
+    it.each(['DotPlane', 'Galaxy', 'Kaleido', 'PulseRing', 'Bolt', 'WaveLine', 'Glow', 'WaveRing'])('draws the %s figure as triangles on the surface', (kind: string): void => {
       analyser.spectrum = flat(255);
       steps(createSized(presetWith({pre: [], post: [{kind, args: []}]})), 1);
 
@@ -752,6 +752,20 @@ describe('feedback engine', (): void => {
         .filter((call: RecordedGlCall): boolean => call.args[4] === palette.length / 3);
       const texels: Uint8Array = upload.args[8] as Uint8Array;
       // Sixty degrees round from red is yellow.
+      expect([...texels.slice(-4)]).toEqual([255, 255, 0, 255]);
+    });
+
+    it('turns the colours at the pace the preset asks for', (): void => {
+      const palette: Uint8Array = parsePalette(rampPalette(['000000', 'FF0000']));
+      const viz: Visualization = createSized(presetWith({palette, hueTurn: 30}));
+      frames(viz, 1);
+      gl.forget();
+
+      frames(viz, 1, 2000);
+
+      const [upload]: RecordedGlCall[] = gl.callsTo('texSubImage2D')
+        .filter((call: RecordedGlCall): boolean => call.args[4] === palette.length / 3);
+      const texels: Uint8Array = upload.args[8] as Uint8Array;
       expect([...texels.slice(-4)]).toEqual([255, 255, 0, 255]);
     });
 

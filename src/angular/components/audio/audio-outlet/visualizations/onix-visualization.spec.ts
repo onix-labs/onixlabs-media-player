@@ -120,9 +120,9 @@ describe('OnixVisualization', (): void => {
   });
 
   describe('construction', (): void => {
-    it('identifies itself as Onix in the Bars & Waves category', (): void => {
+    it('identifies itself as Onix in the Signature category', (): void => {
       expect(viz.name).toBe('Onix');
-      expect(viz.category).toBe('Bars & Waves');
+      expect(viz.category).toBe('Signature');
     });
   });
 

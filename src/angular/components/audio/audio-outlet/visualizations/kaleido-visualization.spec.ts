@@ -1,21 +1,21 @@
 /**
- * @fileoverview Unit tests for the Lightning visualization.
+ * @fileoverview Unit tests for the Kaleido visualization.
  *
- * Lightning is a preset for the feedback engine, so these tests cover only what
+ * Kaleido is a preset for the feedback engine, so these tests cover only what
  * the module adds: its metadata, and that its figure reaches the canvas.
  *
- * @module app/components/audio/audio-outlet/visualizations/lightning-visualization.spec
+ * @module app/components/audio/audio-outlet/visualizations/kaleido-visualization.spec
  */
 
 import {FeedbackVisualization} from './feedback-engine';
-import {LightningVisualization} from './lightning-visualization';
+import {KaleidoVisualization} from './kaleido-visualization';
 import {Visualization} from './visualization';
 import {CanvasFakes, FakeAnalyser, flat, installCanvasFakes, RecordedGlCall} from './visualization-test-fakes.group1';
 
 /** Vertices in the full-screen quad every other pass draws. */
 const QUAD_VERTICES: number = 6;
 
-describe('LightningVisualization', (): void => {
+describe('KaleidoVisualization', (): void => {
   let fakes: CanvasFakes;
   let analyser: FakeAnalyser;
   let viz: Visualization;
@@ -23,7 +23,7 @@ describe('LightningVisualization', (): void => {
   beforeEach((): void => {
     fakes = installCanvasFakes();
     analyser = new FakeAnalyser();
-    viz = new LightningVisualization({canvas: document.createElement('canvas'), analyser: analyser.asNode()});
+    viz = new KaleidoVisualization({canvas: document.createElement('canvas'), analyser: analyser.asNode()});
   });
 
   afterEach((): void => {
@@ -32,7 +32,7 @@ describe('LightningVisualization', (): void => {
 
   it('is a feedback visualization filed under Nostalgia', (): void => {
     expect(viz).toBeInstanceOf(FeedbackVisualization);
-    expect(viz.name).toBe('Lightning');
+    expect(viz.name).toBe('Kaleido');
     expect(viz.category).toBe('Nostalgia');
   });
 

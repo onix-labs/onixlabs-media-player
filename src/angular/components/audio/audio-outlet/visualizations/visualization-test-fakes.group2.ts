@@ -1,5 +1,5 @@
 /**
- * @fileoverview Test fakes shared by the Onix, Hallucia, Hawking, Ambience,
+ * @fileoverview Test fakes shared by the Onix, Oil Slick, Ambience,
  * Neon and Album Art visualization specs.
  *
  * jsdom implements neither a canvas rendering context nor Web Audio, so the

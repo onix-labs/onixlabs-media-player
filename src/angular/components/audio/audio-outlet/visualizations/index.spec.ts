@@ -19,17 +19,15 @@ import {
   AnalyzerVisualization,
   BlankVisualization,
   ClassicVisualization,
-  HalluciaVisualization,
-  ScribbleVisualization,
+  OilSlickVisualization,
   GalaxyVisualization,
-  LightningVisualization,
+  KaleidoVisualization,
   DotPlaneVisualization,
   StrawberryaidVisualization,
-  HawkingVisualization,
   InfinityVisualization,
   LogoVisualization,
   ModernVisualization,
-  SingularityVisualization,
+  Psychedelic70sVisualization,
   NeonVisualization,
   OnixVisualization,
   PlasmaVisualization,
@@ -60,21 +58,19 @@ const EXPECTED_CLASSES: ReadonlyArray<readonly [string, VisualizationConstructor
   ['tunnel', PlasmaVisualization],
   ['infinity', InfinityVisualization],
   ['neon', NeonVisualization],
-  ['hawking', HawkingVisualization],
-  ['onix', OnixVisualization],
+  ['dot-plane', DotPlaneVisualization],
   ['water', ReactorVisualization],
   ['spotlight', SpotlightVisualization],
-  ['singularity', SingularityVisualization],
+  ['onix', OnixVisualization],
   ['ambience-zoom', AmbienceTwirlVisualization],
   ['ambience-stretch', AmbienceWarpVisualization],
   ['ambience-ripple', RippleVisualization],
   ['pulsar', PulsarVisualization],
-  ['hallucia', HalluciaVisualization],
-  ['scribble', ScribbleVisualization],
   ['galaxy', GalaxyVisualization],
-  ['lightning', LightningVisualization],
-  ['dot-plane', DotPlaneVisualization],
   ['strawberryaid', StrawberryaidVisualization],
+  ['kaleido', KaleidoVisualization],
+  ['singularity', Psychedelic70sVisualization],
+  ['hallucia', OilSlickVisualization],
   ['blank', BlankVisualization],
   ['logo', LogoVisualization],
   ['album-art', AlbumArtVisualization],
@@ -233,6 +229,34 @@ describe('visualization registry', (): void => {
       }
     });
 
+    it('lists the Bars & Waves group in menu order', (): void => {
+      const bars: VisualizationGroup | undefined = VISUALIZATION_GROUPS.find(
+        (group: VisualizationGroup): boolean => group.category === 'Bars & Waves'
+      );
+
+      expect(bars?.options.map((option: VisualizationOption): string => option.name)).toEqual([
+        'Analyzer',
+        'Classic',
+        'Modern',
+        'Plasma',
+        'Infinity',
+        'Neon',
+        'Dot Plane',
+      ]);
+    });
+
+    it('lists the Signature group in menu order', (): void => {
+      const signature: VisualizationGroup | undefined = VISUALIZATION_GROUPS.find(
+        (group: VisualizationGroup): boolean => group.category === 'Signature'
+      );
+
+      expect(signature?.options.map((option: VisualizationOption): string => option.name)).toEqual([
+        'Reactor',
+        'Spotlight',
+        'Onix',
+      ]);
+    });
+
     it('lists the Nostalgia group in menu order', (): void => {
       const nostalgia: VisualizationGroup | undefined = VISUALIZATION_GROUPS.find(
         (group: VisualizationGroup): boolean => group.category === 'Nostalgia'
@@ -243,12 +267,11 @@ describe('visualization registry', (): void => {
         'Warp',
         'Ripple',
         'Pulsar',
-        'Hallucia',
-        'Scribble',
         'Galaxy',
-        'Lightning',
-        'Dot Plane',
         'Strawberryaid',
+        'Kaleido',
+        'Psychedelic 70s',
+        'Oil Slick',
       ]);
     });
   });

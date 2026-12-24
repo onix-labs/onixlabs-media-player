@@ -16,7 +16,7 @@ A beautiful, feature-rich media player for macOS, Windows, and Linux.
 
 Play your music with stunning real-time visualizations. ONIXPlayer supports MP3, FLAC, WAV, OGG, M4A, AAC, and WMA formats out of the box, with a built-in equalizer (Flat, Rock, Pop, Jazz, Bass Boost, Vocal, Treble Boost presets).
 
-**24 Real-Time Visualizations**, grouped as they appear in the menu:
+**22 Real-Time Visualizations**, grouped as they appear in the menu:
 
 **Bars & Waves:**
 
@@ -32,9 +32,7 @@ Play your music with stunning real-time visualizations. ONIXPlayer supports MP3,
 
 * **Neon** — Two counter-rotating crosses whose cyan/magenta colours swap on intersection
 
-* **Hawking** — Spiked circular waveforms shedding particles outward from the ring
-
-* **Onix** — A pulsating ONIXLabs-gradient circle with a bass-reactive white core
+* **Dot Plane** — A tilted field of dots pushed up by the spectrum, which fall and bounce away into the distance in turning colours
 
 **Signature:**
 
@@ -42,7 +40,7 @@ Play your music with stunning real-time visualizations. ONIXPlayer supports MP3,
 
 * **Spotlight** — The Reactor tower and frequency rings arranged as a counter-spinning ambient scene
 
-* **Singularity** — Reactor's split waveform, turned through the centre and spreading up and down as it bleeds away, cooling from near-white through the palette like phosphor afterglow; overlapping waves roll out from the centre and bend the picture like lenses, each sized by the kick drum as it leaves, so it never sits still; the bass makes the whole screen glow, and bass hits jump the palette, sometimes at once and sometimes in a quick sweep
+* **Onix** — A pulsating ONIXLabs-gradient circle with a bass-reactive white core
 
 **Nostalgia:**
 
@@ -54,17 +52,15 @@ Play your music with stunning real-time visualizations. ONIXPlayer supports MP3,
 
 * **Pulsar** — Mirrored curved waveforms wrapping a pulsing central circle; bass hits either reverse the spin or jump the palette and invert the waveforms
 
-* **Hallucia** — Spectral differential rotation, winding bands into spiral filaments
-
-* **Scribble** — One looping line, each loop thrown outward by its band
-
 * **Galaxy** — Curved arms from the centre, each as long as its band is loud
 
-* **Lightning** — Jagged arms kicked aside by the spectrum
-
-* **Dot Plane** — A tilted field of dots pushed up by the spectrum
-
 * **Strawberryaid** — A beating ring and a jagged bolt drawn out in a twisting stretch
+
+* **Kaleido** — A six-armed figure bent by the spectrum, taking a new random shape on every beat, in turning colours
+
+* **Psychedelic 70s** — Reactor's split waveform, turned through the centre and spreading up and down as it bleeds away, cooling from near-white through the palette like phosphor afterglow; overlapping waves roll out from the centre and bend the picture like lenses, each sized by the kick drum as it leaves, so it never sits still; the bass makes the whole screen glow, and bass hits jump the palette, sometimes at once and sometimes in a quick sweep
+
+* **Oil Slick** — Shimmering oil on dark water, welling up in its own place for each part of the sound; beats land like drops and stir the currents
 
 **Simple:**
 

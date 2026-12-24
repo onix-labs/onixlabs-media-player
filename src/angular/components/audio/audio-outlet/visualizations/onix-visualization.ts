@@ -180,7 +180,7 @@ export class OnixVisualization extends Canvas2DVisualization {
   private static readonly TRAIL_PIXEL_BUDGET: number = 921_600;
 
   public readonly name: string = 'Onix';
-  public readonly category: string = 'Bars & Waves';
+  public readonly category: string = 'Signature';
 
   /** Audio data buffers. */
   private dataArray: Uint8Array<ArrayBuffer>;

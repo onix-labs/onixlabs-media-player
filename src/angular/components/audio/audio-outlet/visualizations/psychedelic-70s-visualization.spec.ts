@@ -1,5 +1,5 @@
 /**
- * @fileoverview Unit tests for the Singularity visualization.
+ * @fileoverview Unit tests for the Psychedelic 70s visualization.
  *
  * Tests cover:
  * - Layout: surface creation, the scene pixel budget, and the cell the waves
@@ -24,10 +24,10 @@
  * The waves are read from the crest radii and strengths handed to the graphics
  * card each frame, summed as the screen program sums them.
  *
- * @module app/components/audio/audio-outlet/visualizations/singularity-visualization.spec
+ * @module app/components/audio/audio-outlet/visualizations/psychedelic-70s-visualization.spec
  */
 
-import {SingularityVisualization} from './singularity-visualization';
+import {Psychedelic70sVisualization} from './psychedelic-70s-visualization';
 import {
   bassHeavy,
   CanvasFakes,
@@ -72,18 +72,18 @@ const START_MS: number = 100_000;
 /** Gap the bass trigger enforces between hits, in milliseconds. */
 const COOLDOWN_MS: number = 8000;
 
-/** The surfaces Singularity creates, in the order it creates them. */
+/** The surfaces Psychedelic 70s creates, in the order it creates them. */
 interface Surfaces {
   readonly main: RecordingContext2D;
   readonly scene: RecordingContext2D;
   readonly scratch: RecordingContext2D;
 }
 
-describe('SingularityVisualization', (): void => {
+describe('Psychedelic70sVisualization', (): void => {
   let fakes: CanvasFakes;
   let analyser: FakeAnalyser;
   let canvas: HTMLCanvasElement;
-  let viz: SingularityVisualization;
+  let viz: Psychedelic70sVisualization;
   let now: number;
 
   /** The recording contexts, named for the surface each belongs to. */
@@ -245,7 +245,7 @@ describe('SingularityVisualization', (): void => {
 
     analyser = new FakeAnalyser();
     canvas = document.createElement('canvas');
-    viz = new SingularityVisualization({canvas, analyser: analyser.asNode()});
+    viz = new Psychedelic70sVisualization({canvas, analyser: analyser.asNode()});
   });
 
   afterEach((): void => {
@@ -259,9 +259,9 @@ describe('SingularityVisualization', (): void => {
   // ==========================================================================
 
   describe('identity', (): void => {
-    it('is listed as Singularity under Signature', (): void => {
-      expect(viz.name).toBe('Singularity');
-      expect(viz.category).toBe('Signature');
+    it('is listed as Psychedelic 70s under Nostalgia', (): void => {
+      expect(viz.name).toBe('Psychedelic 70s');
+      expect(viz.category).toBe('Nostalgia');
     });
 
     it('always renders at the native resolution, so the lenses stay smooth', (): void => {
@@ -348,7 +348,7 @@ describe('SingularityVisualization', (): void => {
   describe('cells', (): void => {
     it.each([1, 2, 3])('measures the waves in 8-pixel cells at a device pixel ratio of %i', (ratio: number): void => {
       setDevicePixelRatio(ratio);
-      viz = new SingularityVisualization({canvas, analyser: analyser.asNode()});
+      viz = new Psychedelic70sVisualization({canvas, analyser: analyser.asNode()});
 
       expect(uniform('uCell')).toBe(CELL);
     });
@@ -429,10 +429,18 @@ describe('SingularityVisualization', (): void => {
       expect(sources).toContain('texture2D(uRamp');
     });
 
+    it('zooms in on the centre of the scene after the waves have bent it, so they keep their own size', (): void => {
+      const sources: string = shaderSources();
+
+      expect(uniform('uZoom')).toBe(1.8);
+      expect(sources).toContain('vec2 spot = centre + (source - centre) / uZoom;');
+      expect(sources.indexOf('vec2 spot =')).toBeGreaterThan(sources.indexOf('vec2 source ='));
+    });
+
     it('blends each half with its mirror image across the centre line, so no seam shows', (): void => {
       const sources: string = shaderSources();
 
-      expect(sources).toContain('mix(lightAt(source), lightAt(vec2(uCanvas.x - source.x, source.y)), seam)');
+      expect(sources).toContain('mix(lightAt(spot), lightAt(vec2(uCanvas.x - spot.x, spot.y)), seam)');
       expect(sources).toContain('0.5 * (1.0 - smoothstep(0.0, uSeam, abs(source.x - centre.x)))');
     });
 
@@ -452,9 +460,9 @@ describe('SingularityVisualization', (): void => {
   // ==========================================================================
 
   describe('the graphics card', (): void => {
-    /** Builds another Singularity on a fresh canvas. */
-    function build(): SingularityVisualization {
-      return new SingularityVisualization({canvas: document.createElement('canvas'), analyser: analyser.asNode()});
+    /** Builds another Psychedelic 70s on a fresh canvas. */
+    function build(): Psychedelic70sVisualization {
+      return new Psychedelic70sVisualization({canvas: document.createElement('canvas'), analyser: analyser.asNode()});
     }
 
     /** The filter each texture is read with, in the order the textures were made. */
