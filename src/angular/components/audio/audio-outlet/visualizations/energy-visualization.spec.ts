@@ -1,21 +1,21 @@
 /**
- * @fileoverview Unit tests for the Galaxy visualization.
+ * @fileoverview Unit tests for the Energy visualization.
  *
- * Galaxy is a preset for the feedback engine, so these tests cover only what
+ * Energy is a preset for the feedback engine, so these tests cover only what
  * the module adds: its metadata, and that its figure reaches the canvas.
  *
- * @module app/components/audio/audio-outlet/visualizations/galaxy-visualization.spec
+ * @module app/components/audio/audio-outlet/visualizations/energy-visualization.spec
  */
 
 import {FeedbackVisualization} from './feedback-engine';
-import {GalaxyVisualization} from './galaxy-visualization';
+import {EnergyVisualization} from './energy-visualization';
 import {Visualization} from './visualization';
 import {CanvasFakes, FakeAnalyser, flat, installCanvasFakes, RecordedGlCall} from './visualization-test-fakes.group1';
 
 /** Vertices in the full-screen quad every other pass draws. */
 const QUAD_VERTICES: number = 6;
 
-describe('GalaxyVisualization', (): void => {
+describe('EnergyVisualization', (): void => {
   let fakes: CanvasFakes;
   let analyser: FakeAnalyser;
   let viz: Visualization;
@@ -23,7 +23,7 @@ describe('GalaxyVisualization', (): void => {
   beforeEach((): void => {
     fakes = installCanvasFakes();
     analyser = new FakeAnalyser();
-    viz = new GalaxyVisualization({canvas: document.createElement('canvas'), analyser: analyser.asNode()});
+    viz = new EnergyVisualization({canvas: document.createElement('canvas'), analyser: analyser.asNode()});
   });
 
   afterEach((): void => {
@@ -32,7 +32,7 @@ describe('GalaxyVisualization', (): void => {
 
   it('is a feedback visualization filed under Nostalgia', (): void => {
     expect(viz).toBeInstanceOf(FeedbackVisualization);
-    expect(viz.name).toBe('Galaxy');
+    expect(viz.name).toBe('Energy');
     expect(viz.category).toBe('Nostalgia');
   });
 

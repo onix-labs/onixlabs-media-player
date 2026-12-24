@@ -3,6 +3,9 @@ export interface MirroredRing {
   /** Fraction of the waveform wrapped along each half. */
   readonly portion: number;
 
+  /** How much the waveform is enlarged about its middle, before its peaks are rounded off to stay in range. */
+  readonly gain: number;
+
   /** Radius at the bottom of the waveform's range, in surface heights. */
   readonly rest: number;
 

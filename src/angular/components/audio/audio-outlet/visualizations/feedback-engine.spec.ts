@@ -712,7 +712,7 @@ describe('feedback engine', (): void => {
       expect(warps()).toBe(5);
     });
 
-    it.each(['DotPlane', 'Galaxy', 'Kaleido', 'PulseRing', 'Bolt', 'WaveLine', 'Glow', 'WaveRing'])('draws the %s figure as triangles on the surface', (kind: string): void => {
+    it.each(['DotPlane', 'Kaleido', 'PulseRing', 'Bolt', 'WaveLine', 'Glow', 'WaveRing'])('draws the %s figure as triangles on the surface', (kind: string): void => {
       analyser.spectrum = flat(255);
       steps(createSized(presetWith({pre: [], post: [{kind, args: []}]})), 1);
 
@@ -725,7 +725,7 @@ describe('feedback engine', (): void => {
 
     it('brightens a figure toward full, then puts the blending back', (): void => {
       analyser.spectrum = flat(255);
-      steps(createSized(presetWith({pre: [], post: [parseGeneratorStage('Galaxy 7')]})), 1);
+      steps(createSized(presetWith({pre: [], post: [parseGeneratorStage('Bolt 8 1')]})), 1);
 
       const blends: unknown[][] = gl.callsTo('blendFunc').map((call: RecordedGlCall): unknown[] => [...call.args]);
       expect(blends.slice(-2)).toEqual([
@@ -769,6 +769,22 @@ describe('feedback engine', (): void => {
       expect([...texels.slice(-4)]).toEqual([255, 255, 0, 255]);
     });
 
+    it('keeps the colours still until enough sound has been heard, when the preset asks', (): void => {
+      const palette: Uint8Array = parsePalette(rampPalette(['000000', 'FF0000']));
+      const uploads: () => number = (): number => gl.callsTo('texSubImage2D')
+        .filter((call: RecordedGlCall): boolean => call.args[4] === palette.length / 3).length;
+      const viz: Visualization = createSized(presetWith({palette, hueTurn: 30, hueHoldSeconds: 5}));
+
+      // Silence does not count, however long it lasts.
+      frames(viz, 10, 1000);
+      analyser.spectrum = flat(255);
+      frames(viz, 5, 1000);
+      expect(uploads()).toBe(0);
+
+      frames(viz, 1, 1000);
+      expect(uploads()).toBe(1);
+    });
+
     it('turns the spin round on a heavy bass hit', (): void => {
       analyser.spectrum = flat(255);
       const viz: Visualization = createSized(presetWith({warpArgs: [0.02, 24], stepIntervalMs: STEP_MS, reactorBeat: true}));
@@ -779,6 +795,37 @@ describe('feedback engine', (): void => {
       frames(viz, 1, STEP_MS);
 
       expect(gl.uniformWrites('uParams', PASS_MARKERS['warp'])).toEqual([[-0.02, 24, 0, 0]]);
+    });
+  });
+
+  // ==========================================================================
+  // White flash
+  // ==========================================================================
+
+  describe('white flash', (): void => {
+    it('goes off on a beat when the roll allows, holds, then fades', (): void => {
+      vi.spyOn(Math, 'random').mockReturnValue(0.1);
+      const viz: Visualization = createSized(presetWith({pulses: false, whiteFlash: true, stepIntervalMs: 1000 / 60}));
+      frames(viz, 30, 20);
+      gl.forget();
+
+      analyser.spectrum = flat(255);
+      frames(viz, 1, 10000);
+      frames(viz, 1, 1900);
+      frames(viz, 1, 1600);
+      frames(viz, 1, 1500);
+
+      const [atBeat, held, fading, end]: number[] = floats('uFlash', 'present');
+      expect(atBeat).toBe(1);
+      expect(held).toBe(1);
+      expect(fading).toBeCloseTo(0.25, 6);
+      expect(end).toBe(0);
+    });
+
+    it('is only looked for by the presets that ask', (): void => {
+      steps(createSized(), 1);
+
+      expect(floats('uFlash', 'present')).toEqual([]);
     });
   });
 
@@ -810,7 +857,7 @@ describe('feedback engine', (): void => {
     it('draws onto a surface of its own', (): void => {
       analyser.spectrum = flat(255);
       const overlay: FeedbackLayer = {...OVERLAY, post: [parseGeneratorStage('Glow')]};
-      steps(createSized(presetWith({pre: [], post: [parseGeneratorStage('Galaxy 7')], overlay})), 1);
+      steps(createSized(presetWith({pre: [], post: [parseGeneratorStage('Bolt 8 1')], overlay})), 1);
 
       const targets: unknown[] = gl.callsTo('drawArrays')
         .filter((call: RecordedGlCall): boolean => passOf(call) === 'generator')
@@ -863,7 +910,7 @@ describe('feedback engine', (): void => {
 
   describe('figures', (): void => {
     it('draws nothing for a figure that is empty in silence', (): void => {
-      steps(createSized(presetWith({pre: [], post: [parseGeneratorStage('Galaxy 7')]})), 1);
+      steps(createSized(presetWith({pre: [], post: [parseGeneratorStage('Bolt 8 1')]})), 1);
 
       expect(passesDrawn()).not.toContain('generator');
     });

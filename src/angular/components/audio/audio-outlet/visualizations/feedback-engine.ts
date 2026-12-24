@@ -12,17 +12,16 @@
  * until the next frame.
  *
  * Nothing here changes what it is at random; a given visualization behaves the
- * same way every time it is selected. The one exception is the pulse, which
- * fires off a loud bass hit and then only some of the time - a response to the
- * audio rather than a choice about what the visualization is, and it is how
- * Reactor gates its own flash.
+ * same way every time it is selected. The exceptions are the pulse and the
+ * flashes, which fire off the bass and then only some of the time - a response
+ * to the audio rather than a choice about what the visualization is, and it is
+ * how Reactor gates its own flash.
  *
  * @module app/components/audio/audio-outlet/visualizations/feedback-engine
  */
 
 import {BoltGenerator} from './feedback/bolt-generator';
 import {DotPlaneGenerator} from './feedback/dot-plane-generator';
-import {GalaxyGenerator} from './feedback/galaxy-generator';
 import {GlowGenerator} from './feedback/glow-generator';
 import {KaleidoGenerator} from './feedback/kaleido-generator';
 import {FeedbackSurface} from './feedback/feedback-surface';
@@ -34,8 +33,10 @@ import type {SurfaceFrame} from './feedback/surface-frame';
 import type {SurfaceGenerator} from './feedback/surface-generator';
 import type {SurfaceGeneratorConstructor} from './feedback/surface-generator-constructor';
 import {SurfaceMesh} from './feedback/surface-mesh';
+import {uncappedBass} from './feedback/uncapped-bass';
 import {WaveLineGenerator} from './feedback/wave-line-generator';
 import {WaveRingGenerator} from './feedback/wave-ring-generator';
+import {WhiteFlash} from './feedback/white-flash';
 import {Visualization, VisualizationConfig, WebGLVisualization} from './visualization';
 
 // ============================================================================
@@ -354,10 +355,18 @@ uniform float uBackground;
 
 #ifdef OVERLAY
 uniform sampler2D uOverlay;
+#endif
+
+#ifdef FLASH
 uniform float uFlash;
 
-/* How far up the palette the overlay's shade sits during a flash, from its height to its end. */
+/* How far up the palette the figure's shade sits during a flash, from its height to its end. */
+#if defined(OVERLAY) && !defined(WHOLE_FIGURE)
 const float FLASH_SHADE_DARK = 0.15;
+#else
+/* Higher where the whole picture is the figure, which would lose its colour. */
+const float FLASH_SHADE_DARK = 0.42;
+#endif
 const float FLASH_SHADE_LIGHT = 0.7;
 #endif
 
@@ -393,11 +402,16 @@ void main() {
   float low = 1.0 - clamp(slot / BACKGROUND_SPAN, 0.0, 1.0);
   colour = mix(colour, vec3(1.0), uBackground * low);
 
-#ifdef OVERLAY
-  /* A flash washes everything white but the overlay, which it turns dark. */
+#ifdef FLASH
+  /* A flash washes everything white but the figure, which it turns dark. */
+#if defined(OVERLAY) && !defined(WHOLE_FIGURE)
+  float figure = overlay;
+#else
+  float figure = index;
+#endif
   float shadeLookup = mix(FLASH_SHADE_LIGHT, FLASH_SHADE_DARK, uFlash);
   vec3 shade = texture2D(uPalette, vec2(shadeLookup, 0.5)).rgb;
-  colour = mix(colour, mix(vec3(1.0), shade, overlay), uFlash);
+  colour = mix(colour, mix(vec3(1.0), shade, figure), uFlash);
 #endif
 
   gl_FragColor = vec4(colour * uAlpha, 1.0);
@@ -704,8 +718,20 @@ export interface FeedbackSpec extends FeedbackLayer {
    */
   readonly reactorBeat?: boolean;
 
+  /**
+   * Whether some beats flash the frame white, which holds and then fades.
+   *
+   * The whole picture turns dark against it, overlay and all. Needs a preset that
+   * steps at least thirty times a second, so that no beat is missed. Ignored with
+   * {@link reactorBeat}, which has its own.
+   */
+  readonly whiteFlash?: boolean;
+
   /** Degrees every colour turns round the wheel each second. Ignored with {@link reactorBeat}, which has its own. */
   readonly hueTurn?: number;
+
+  /** Seconds of sound to hear before {@link hueTurn} starts, so that the preset's own colours are seen first. */
+  readonly hueHoldSeconds?: number;
 }
 
 /** A layer with what it needs to run. */
@@ -721,7 +747,6 @@ interface RunningLayer {
 const GEOMETRY_GENERATORS: ReadonlyMap<string, SurfaceGeneratorConstructor> =
   new Map<string, SurfaceGeneratorConstructor>([
     ['DotPlane', DotPlaneGenerator],
-    ['Galaxy', GalaxyGenerator],
     ['Kaleido', KaleidoGenerator],
     ['PulseRing', PulseRingGenerator],
     ['Bolt', BoltGenerator],
@@ -850,8 +875,14 @@ export abstract class FeedbackVisualization extends WebGLVisualization {
   /** Colours, spin and flash, for the presets that take them from the beat. */
   private readonly beat: ReactorBeat | null;
 
+  /** The white flash, for the presets that ask for one without the rest. */
+  private readonly whiteFlash: WhiteFlash | null;
+
   /** Colours that turn steadily, for the presets that ask for it. */
   private readonly turningColours: PaletteCycle | null;
+
+  /** Seconds of sound still to be heard before the colours start to turn. */
+  private hueHoldLeft: number;
 
   /** When the colours were last turned, in milliseconds. Null before the first frame. */
   private lastColourTurn: number | null = null;
@@ -906,6 +937,8 @@ export abstract class FeedbackVisualization extends WebGLVisualization {
     this.name = spec.name;
     this.category = spec.category;
     this.beat = spec.reactorBeat ? new ReactorBeat(spec.palette) : null;
+    this.hueHoldLeft = spec.hueHoldSeconds ?? 0;
+    this.whiteFlash = spec.whiteFlash && !this.beat ? new WhiteFlash() : null;
     this.turningColours = spec.hueTurn !== undefined && !this.beat ? new PaletteCycle(spec.palette, spec.hueTurn) : null;
     this.geometry = buildGeometry(layersOf(spec).flatMap((layer: FeedbackLayer): readonly GeneratorStage[] => [...layer.pre, ...layer.post]));
     this.samples = new Uint8Array(this.analyser.fftSize) as Uint8Array<ArrayBuffer>;
@@ -931,7 +964,7 @@ export abstract class FeedbackVisualization extends WebGLVisualization {
     for (const layer of layersOf(this.spec)) this.layers.push(this.createLayer(layer));
     this.presentProgram = this.createProgram(
       QUAD_VERTEX_SHADER,
-      this.spec.overlay ? `#define OVERLAY\n${PRESENT_FRAGMENT_SHADER}` : PRESENT_FRAGMENT_SHADER
+      `${this.spec.overlay ? '#define OVERLAY\n' : ''}${this.canFlash() ? '#define FLASH\n' : ''}${this.whiteFlash ? '#define WHOLE_FIGURE\n' : ''}${PRESENT_FRAGMENT_SHADER}`
     );
     this.generatorProgram = this.createProgram(
       GENERATOR_VERTEX_SHADER,
@@ -1037,6 +1070,10 @@ export abstract class FeedbackVisualization extends WebGLVisualization {
     const now: number = performance.now();
     const seconds: number = (now - (this.lastColourTurn ?? now)) / MS_PER_SECOND;
     this.lastColourTurn = now;
+    if (this.hueHoldLeft > 0) {
+      if (this.bins.some((level: number): boolean => level > 0)) this.hueHoldLeft -= seconds;
+      return undefined;
+    }
     return this.turningColours?.update(seconds, false);
   }
 
@@ -1123,6 +1160,11 @@ export abstract class FeedbackVisualization extends WebGLVisualization {
     for (const {surface} of this.layers) surface.resize(width, height);
   }
 
+  /** Whether the present pass has a flash to show. */
+  private canFlash(): boolean {
+    return this.whiteFlash !== null || this.spec.overlay !== undefined;
+  }
+
   /** Whether every layer has somewhere to draw. */
   private isReady(): boolean {
     return this.layers.every(({surface}: RunningLayer): boolean => surface.isReady);
@@ -1170,7 +1212,10 @@ export abstract class FeedbackVisualization extends WebGLVisualization {
     this.runGenerators(running.layer.pre, running.surface);
     this.runWarp(running);
     this.runGenerators(running.layer.post, running.surface);
-    if (running === this.layers[0]) this.updatePulse();
+    if (running === this.layers[0]) {
+      this.updatePulse();
+      this.whiteFlash?.hear(uncappedBass(this.decibels), performance.now());
+    }
   }
 
   /** Packs the time-domain samples into the texture the trace pass reads. */
@@ -1348,7 +1393,9 @@ export abstract class FeedbackVisualization extends WebGLVisualization {
       gl.activeTexture(gl.TEXTURE2);
       gl.bindTexture(gl.TEXTURE_2D, overlay.surface.texture);
       gl.uniform1i(this.presentUniforms['uOverlay'], 2);
-      gl.uniform1f(this.presentUniforms['uFlash'], this.beat?.flash ?? 0);
+    }
+    if (this.canFlash()) {
+      gl.uniform1f(this.presentUniforms['uFlash'], this.beat?.flash ?? this.whiteFlash?.levelAt(performance.now()) ?? 0);
     }
 
     gl.drawArrays(gl.TRIANGLES, 0, 6);

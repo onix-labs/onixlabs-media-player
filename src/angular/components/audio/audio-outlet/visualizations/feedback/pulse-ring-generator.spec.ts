@@ -17,7 +17,7 @@ function frameAt(level: number): SurfaceFrame {
   return {
     samples: new Uint8Array(BIN_COUNT * 2).fill(128),
     bins: new Uint8Array(BIN_COUNT).fill(level),
-    decibels: new Float32Array(BIN_COUNT),
+    decibels: new Float32Array(BIN_COUNT).fill(-60),
     width: WIDTH,
     height: HEIGHT,
   };
@@ -54,6 +54,35 @@ describe('PulseRingGenerator', (): void => {
     const loud: number = reach(step(new PulseRingGenerator([0.6]), frameAt(255)));
 
     expect(loud).toBeGreaterThan(quiet);
+  });
+
+  it('grows with sound that has no bass in it', (): void => {
+    const treble: SurfaceFrame = frameAt(0);
+    treble.bins.fill(220, 100);
+
+    expect(reach(step(new PulseRingGenerator([0.6]), treble)))
+      .toBeGreaterThan(reach(step(new PulseRingGenerator([0.6]), frameAt(0))) * 1.15);
+  });
+
+  it('jumps outward with a new sound, then settles back', (): void => {
+    const generator: PulseRingGenerator = new PulseRingGenerator([0.6]);
+    const steady: SurfaceFrame = frameAt(200);
+    const hit: SurfaceFrame = {...steady, decibels: new Float32Array(BIN_COUNT).fill(-60).fill(-40, 100, 200)};
+    for (let count: number = 0; count < 200; count++) step(generator, steady);
+    const before: number = reach(step(generator, steady));
+
+    expect(reach(step(generator, hit))).toBeGreaterThan(before * 1.3);
+
+    for (let count: number = 0; count < 100; count++) step(generator, steady);
+    expect(reach(step(generator, steady))).toBeCloseTo(before, 0);
+  });
+
+  it('shows the waveform of quiet music with no bass, not a plain circle', (): void => {
+    const quiet: SurfaceFrame = frameAt(0);
+    quiet.samples.forEach((_: number, at: number): void => { quiet.samples[at] = 128 + 13 * Math.sin(at / 20); });
+
+    const plain: number = reach(step(new PulseRingGenerator([0.6]), frameAt(0)));
+    expect(reach(step(new PulseRingGenerator([0.6]), quiet))).toBeGreaterThan(plain * 1.3);
   });
 
   it('falls back to its own defaults when the stage gives no parameters', (): void => {

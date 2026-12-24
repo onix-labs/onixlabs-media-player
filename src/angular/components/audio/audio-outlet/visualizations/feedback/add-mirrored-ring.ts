@@ -8,6 +8,9 @@ const HALF_POINTS: number = 180;
 /** Range of a sample byte. */
 const SAMPLE_RANGE: number = 255;
 
+/** Where silence rests, as a share of that range. */
+const REST_LEVEL: number = 128 / SAMPLE_RANGE;
+
 /**
  * Draws a ring about the centre whose radius follows the waveform.
  *
@@ -22,7 +25,9 @@ export function addMirroredRing(mesh: SurfaceMesh, frame: SurfaceFrame, ring: Mi
     let lastIntensity: number = 0;
     for (let point: number = 0; point <= HALF_POINTS; point++) {
       const along: number = point / HALF_POINTS;
-      const level: number = frame.samples[Math.floor(along * span)] / SAMPLE_RANGE;
+      const heard: number = frame.samples[Math.floor(along * span)] / SAMPLE_RANGE;
+      // Rounded off toward the ends of the range, so that a big gain never cuts a peak flat.
+      const level: number = (1 + Math.tanh((heard - REST_LEVEL) * 2 * ring.gain)) / 2;
       const radius: number = (ring.rest + ring.swing * level) * frame.height;
       const x: number = frame.width / 2 + Math.sin(along * Math.PI) * radius * side;
       const y: number = frame.height / 2 - Math.cos(along * Math.PI) * radius;

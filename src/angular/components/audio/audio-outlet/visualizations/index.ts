@@ -21,7 +21,7 @@
  * - hallucia: Oil Slick - oil on dark water, welling up wherever the sound is loud (nostalgia category).
  *   It replaced Hallucia, whose id is kept so saved settings still resolve
  * - dot-plane: a figure drawn into the feedback engine
- * - galaxy, strawberryaid, kaleido: more of the same (nostalgia category)
+ * - energy, kaleido: more of the same (nostalgia category)
  * - ambience-zoom, ambience-stretch, ambience-ripple: Twirl, Warp and Ripple,
  *   the three feedback warps, filed under Nostalgia. Their ids are older than
  *   the category and are kept so saved settings still resolve
@@ -51,10 +51,9 @@ export {
   AmbienceWarpVisualization,
 } from './ambience-visualization';
 export {FeedbackVisualization} from './feedback-engine';
-export {GalaxyVisualization} from './galaxy-visualization';
 export {KaleidoVisualization} from './kaleido-visualization';
 export {DotPlaneVisualization} from './dot-plane-visualization';
-export {StrawberryaidVisualization} from './strawberryaid-visualization';
+export {EnergyVisualization} from './energy-visualization';
 export {RippleVisualization, RIPPLE_TYPE, RIPPLE_METADATA} from './ripple-visualization';
 
 import {Visualization, VisualizationConfig} from './visualization';
@@ -77,10 +76,9 @@ import {
   AmbienceTwirlVisualization,
   AmbienceWarpVisualization,
 } from './ambience-visualization';
-import {GalaxyVisualization} from './galaxy-visualization';
 import {KaleidoVisualization} from './kaleido-visualization';
 import {DotPlaneVisualization} from './dot-plane-visualization';
-import {StrawberryaidVisualization} from './strawberryaid-visualization';
+import {EnergyVisualization} from './energy-visualization';
 import {RippleVisualization, RIPPLE_TYPE, RIPPLE_METADATA} from './ripple-visualization';
 
 /**
@@ -101,10 +99,9 @@ const VISUALIZATION_CONSTRUCTORS: Record<string, new (config: VisualizationConfi
   spotlight: SpotlightVisualization,
   singularity: Psychedelic70sVisualization,
   hallucia: OilSlickVisualization,
-  galaxy: GalaxyVisualization,
   kaleido: KaleidoVisualization,
   'dot-plane': DotPlaneVisualization,
-  strawberryaid: StrawberryaidVisualization,
+  energy: EnergyVisualization,
   'ambience-zoom': AmbienceTwirlVisualization,
   'ambience-stretch': AmbienceWarpVisualization,
   blank: BlankVisualization,
@@ -130,10 +127,9 @@ export const VISUALIZATION_METADATA: Record<string, {name: string; category: str
   spotlight: {name: 'Spotlight', category: 'Signature'},
   singularity: {name: 'Psychedelic 70s', category: 'Nostalgia'},
   hallucia: {name: 'Oil Slick', category: 'Nostalgia'},
-  galaxy: {name: 'Galaxy', category: 'Nostalgia'},
   kaleido: {name: 'Kaleido', category: 'Nostalgia'},
   'dot-plane': {name: 'Dot Plane', category: 'Bars & Waves'},
-  strawberryaid: {name: 'Strawberryaid', category: 'Nostalgia'},
+  energy: {name: 'Energy', category: 'Nostalgia'},
   'ambience-zoom': {name: 'Twirl', category: 'Nostalgia'},
   'ambience-stretch': {name: 'Warp', category: 'Nostalgia'},
   blank: {name: 'Blank', category: 'Simple'},
@@ -172,7 +168,7 @@ export function createVisualization(type: string, config: VisualizationConfig): 
 
 /** The entries filed under Nostalgia, in the order they are listed. */
 const NOSTALGIA_TYPES: readonly string[] = [
-  'ambience-zoom', 'ambience-stretch', RIPPLE_TYPE, 'pulsar', 'galaxy', 'strawberryaid', 'kaleido',
+  'ambience-zoom', 'ambience-stretch', RIPPLE_TYPE, 'pulsar', 'energy', 'kaleido',
   'singularity', 'hallucia',
 ];
 
@@ -183,7 +179,7 @@ const NOSTALGIA_TYPES: readonly string[] = [
  * Categories (in order):
  * - Bars & Waves: bars, waveform, modern, tunnel, infinity, neon, dot-plane
  * - Signature: water (Reactor), spotlight, onix
- * - Nostalgia: twirl, warp, ripple, pulsar, galaxy, strawberryaid, kaleido,
+ * - Nostalgia: twirl, warp, ripple, pulsar, energy, kaleido,
  *   singularity (Psychedelic 70s), hallucia (Oil Slick)
  * - Simple: blank, logo, album-art
  */

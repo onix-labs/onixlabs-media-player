@@ -386,7 +386,7 @@ describe('application-menu', (): void => {
       expect(nostalgiaCategory).toBeDefined();
 
       const nostalgiaItems: Record<string, unknown>[] = getSubmenu(nostalgiaCategory!);
-      const expectedNames: readonly string[] = ['Twirl', 'Warp', 'Ripple', 'Pulsar', 'Galaxy', 'Strawberryaid', 'Kaleido', 'Psychedelic 70s', 'Oil Slick'];
+      const expectedNames: readonly string[] = ['Twirl', 'Warp', 'Ripple', 'Pulsar', 'Energy', 'Kaleido', 'Psychedelic 70s', 'Oil Slick'];
 
       for (const name of expectedNames) {
         const item: Record<string, unknown> | undefined = findSubmenuItem(nostalgiaItems, name);
