@@ -468,7 +468,7 @@ export const VISUALIZATION_METADATA: readonly VisualizationMetadata[] = [
   // Signature category
   {id: 'spotlight', name: 'Spotlight', category: 'Signature'},
   {id: 'water', name: 'Reactor', category: 'Signature'},
-  {id: 'onix', name: 'Onix', category: 'Signature'},
+  {id: 'identity', name: 'Identity', category: 'Signature'},
   {id: 'infinity', name: 'Infinity', category: 'Bars & Waves'},
   // Nostalgia category
   {id: 'ambience-zoom', name: 'Twirl', category: 'Nostalgia'},
@@ -570,7 +570,7 @@ export const VISUALIZATION_OPTIONS: readonly VisualizationOption[] = [
   // Signature category
   {value: 'water', label: 'Signature : Reactor', description: 'Concentric glowing tower wrapped in spiralling frequency rings'},
   {value: 'spotlight', label: 'Signature : Spotlight', description: 'Concentric tower wrapped in counter-spinning frequency rings'},
-  {value: 'onix', label: 'Signature : Onix', description: 'The ONIXLabs orb: a white disc in a ring of coloured slices, with the sound swirling off it'},
+  {value: 'identity', label: 'Signature : Identity', description: 'A pulsing white disc ringed by slices in five bands, from low to high, that fly off and are swept away by blasts'},
   // Nostalgia category
   {value: 'ambience-zoom', label: 'Nostalgia : Twirl', description: 'Rotating zoom about the centre'},
   {value: 'ambience-stretch', label: 'Nostalgia : Warp', description: 'Cubic radial distortion'},

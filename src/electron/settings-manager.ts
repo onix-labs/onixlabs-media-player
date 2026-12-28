@@ -793,7 +793,7 @@ const VALID_VISUALIZATION_TYPES: readonly string[] = [
   'pulsar',
   'water',
   'infinity',
-  'onix',
+  'identity',
   'modern',
   'spotlight',
   'singularity',

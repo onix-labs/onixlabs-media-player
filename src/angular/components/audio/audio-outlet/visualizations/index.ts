@@ -16,6 +16,7 @@
  * - pulsar: Pulsing concentric rings with curved waveforms (nostalgia category)
  * - water: Reactor - concentric tower wrapped in frequency rings (signature category)
  * - spotlight: Spotlight - concentric tower wrapped in counter-spinning rings (signature category)
+ * - identity: Identity - a pulsing white disc ringed by slices in five bands, low to high (signature category)
  * - singularity: Psychedelic 70s - a split waveform bent like a lens by waves rolling out from the centre (nostalgia category).
  *   It was once called Singularity; the id is kept so saved settings still resolve
  * - hallucia: Oil Slick - oil on dark water, welling up wherever the sound is loud (nostalgia category).
@@ -38,7 +39,7 @@ export {NeonVisualization} from './neon-visualization';
 export {PulsarVisualization} from './pulsar-visualization';
 export {ReactorVisualization} from './reactor-visualization';
 export {InfinityVisualization} from './infinity-visualization';
-export {OnixVisualization} from './onix-visualization';
+export {IdentityVisualization} from './identity-visualization';
 export {ModernVisualization} from './modern-visualization';
 export {SpotlightVisualization} from './spotlight-visualization';
 export {Psychedelic70sVisualization} from './psychedelic-70s-visualization';
@@ -64,7 +65,7 @@ import {NeonVisualization} from './neon-visualization';
 import {PulsarVisualization} from './pulsar-visualization';
 import {ReactorVisualization} from './reactor-visualization';
 import {InfinityVisualization} from './infinity-visualization';
-import {OnixVisualization} from './onix-visualization';
+import {IdentityVisualization} from './identity-visualization';
 import {ModernVisualization} from './modern-visualization';
 import {SpotlightVisualization} from './spotlight-visualization';
 import {Psychedelic70sVisualization} from './psychedelic-70s-visualization';
@@ -94,7 +95,7 @@ const VISUALIZATION_CONSTRUCTORS: Record<string, new (config: VisualizationConfi
   pulsar: PulsarVisualization,
   water: ReactorVisualization,
   infinity: InfinityVisualization,
-  onix: OnixVisualization,
+  identity: IdentityVisualization,
   modern: ModernVisualization,
   spotlight: SpotlightVisualization,
   singularity: Psychedelic70sVisualization,
@@ -122,7 +123,7 @@ export const VISUALIZATION_METADATA: Record<string, {name: string; category: str
   pulsar: {name: 'Pulsar', category: 'Nostalgia'},
   water: {name: 'Reactor', category: 'Signature'},
   infinity: {name: 'Infinity', category: 'Bars & Waves'},
-  onix: {name: 'Onix', category: 'Signature'},
+  identity: {name: 'Identity', category: 'Signature'},
   modern: {name: 'Modern', category: 'Bars & Waves'},
   spotlight: {name: 'Spotlight', category: 'Signature'},
   singularity: {name: 'Psychedelic 70s', category: 'Nostalgia'},
@@ -178,7 +179,7 @@ const NOSTALGIA_TYPES: readonly string[] = [
  *
  * Categories (in order):
  * - Bars & Waves: bars, waveform, modern, tunnel, infinity, neon, dot-plane
- * - Signature: water (Reactor), spotlight, onix
+ * - Signature: water (Reactor), spotlight, identity
  * - Nostalgia: twirl, warp, ripple, pulsar, energy, kaleido,
  *   singularity (Psychedelic 70s), hallucia (Oil Slick)
  * - Simple: blank, logo, album-art
@@ -187,7 +188,7 @@ export const VISUALIZATION_TYPES: string[] = [
   // Bars & Waves
   'bars', 'waveform', 'modern', 'tunnel', 'infinity', 'neon', 'dot-plane',
   // Signature
-  'water', 'spotlight', 'onix',
+  'water', 'spotlight', 'identity',
   // Nostalgia
   ...NOSTALGIA_TYPES,
   // Simple

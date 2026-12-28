@@ -1,6 +1,6 @@
 /**
- * @fileoverview Recording fakes shared by the Reactor, Spotlight, Pulsar and
- * feedback-engine specs.
+ * @fileoverview Recording fakes shared by the Reactor, Spotlight, Pulsar,
+ * Identity and feedback-engine specs.
  *
  * jsdom implements neither a canvas rendering context nor Web Audio, so the
  * visualizations are driven against:
@@ -43,6 +43,20 @@ export interface RecordedCall {
   readonly args: readonly unknown[];
   readonly state: CanvasState;
 }
+
+/** A gradient handed out by a recording context. */
+export interface FakeGradient {
+  /** The method that made it, e.g. `createRadialGradient`. */
+  readonly method: string;
+
+  /** The colour stops added to it, in order. */
+  readonly stops: string[];
+
+  readonly addColorStop: (offset: number, color: string) => void;
+}
+
+/** Context methods that hand out a gradient. */
+const GRADIENT_METHODS: readonly string[] = ['createLinearGradient', 'createRadialGradient', 'createConicGradient'];
 
 /** One property write made on a recording context. */
 export interface RecordedSet {
@@ -140,6 +154,16 @@ export class RecordingContext2D {
     for (const method of RECORDED_METHODS) {
       Object.defineProperty(this, method, {
         value: (...args: unknown[]): void => this.record(method, args),
+      });
+    }
+
+    for (const method of GRADIENT_METHODS) {
+      Object.defineProperty(this, method, {
+        value: (...args: unknown[]): FakeGradient => {
+          this.record(method, args);
+          const stops: string[] = [];
+          return {method, stops, addColorStop: (_offset: number, color: string): void => { stops.push(color); }};
+        },
       });
     }
 

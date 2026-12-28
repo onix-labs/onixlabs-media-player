@@ -36,7 +36,7 @@ const VISUALIZATION_CATEGORIES: ReadonlyArray<{
     items: [
       {id: 'water', name: 'Reactor'},
       {id: 'spotlight', name: 'Spotlight'},
-      {id: 'onix', name: 'Onix'},
+      {id: 'identity', name: 'Identity'},
     ],
   },
   {

@@ -23,12 +23,12 @@ import {
   KaleidoVisualization,
   DotPlaneVisualization,
   EnergyVisualization,
+  IdentityVisualization,
   InfinityVisualization,
   LogoVisualization,
   ModernVisualization,
   Psychedelic70sVisualization,
   NeonVisualization,
-  OnixVisualization,
   PlasmaVisualization,
   PulsarVisualization,
   RIPPLE_METADATA,
@@ -60,7 +60,7 @@ const EXPECTED_CLASSES: ReadonlyArray<readonly [string, VisualizationConstructor
   ['dot-plane', DotPlaneVisualization],
   ['water', ReactorVisualization],
   ['spotlight', SpotlightVisualization],
-  ['onix', OnixVisualization],
+  ['identity', IdentityVisualization],
   ['ambience-zoom', AmbienceTwirlVisualization],
   ['ambience-stretch', AmbienceWarpVisualization],
   ['ambience-ripple', RippleVisualization],
@@ -251,7 +251,7 @@ describe('visualization registry', (): void => {
       expect(signature?.options.map((option: VisualizationOption): string => option.name)).toEqual([
         'Reactor',
         'Spotlight',
-        'Onix',
+        'Identity',
       ]);
     });
 
