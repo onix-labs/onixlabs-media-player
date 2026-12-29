@@ -1,43 +1,30 @@
-/** Seconds the front takes to go from the centre to the furthest corner, in a black blast and a white one. */
-const BLACK_SWEEP_SECONDS: number = 5;
-const WHITE_SWEEP_SECONDS: number = 2.5;
+/** Seconds the front takes to go from the centre to the furthest corner, on a dark background and a light one. */
+const DARK_SWEEP_SECONDS: number = 5;
+const LIGHT_SWEEP_SECONDS: number = 2.5;
 
 /** How sharply the front slows on its way out. At 9 it sets off ten times as fast as it arrives. */
 const SLOWING: number = 9;
-
-/** Seconds a white blast holds before it fades, and takes to fade. */
-const HOLD_SECONDS: number = 0.75;
-const FADE_SECONDS: number = 2;
 
 /** Seconds after going off in which the air stays clear. */
 const CLEAR_SECONDS: number = 0.8;
 
 /** Least time between detonations, and before the first (seconds). */
-const GAP_SECONDS: number = 10;
-
-/** Chance that a detonation is a white blast rather than a black one. */
-const WHITE_CHANCE: number = 0.5;
+const GAP_SECONDS: number = 5;
 
 /**
- * Times a blast that sweeps out from the centre on a bass hit. Some are black, and
- * the rest are white and fade to black.
+ * Times a blast that sweeps out from the centre on a bass hit. It has no colour of
+ * its own: it is seen by the clear background it leaves behind.
  */
 export class Detonation {
   /** How far out the front is, and was a frame ago: 0 at the centre and 1 at the furthest corner. */
   public front: number = 1;
   public previousFront: number = 1;
 
-  /** How white the blast is, 0 to 1. Always 0 in a black one. */
-  public whiteness: number = 0;
+  /** Seconds the front of this blast takes to reach the furthest corner. */
+  public sweepSeconds: number = DARK_SWEEP_SECONDS;
 
   private sinceStart: number = 0;
-  private isWhite: boolean = false;
   private hasGoneOff: boolean = false;
-
-  /** Seconds the front of this blast takes to reach the furthest corner. */
-  public get sweepSeconds(): number {
-    return this.isWhite ? WHITE_SWEEP_SECONDS : BLACK_SWEEP_SECONDS;
-  }
 
   /** Whether the front is still on its way out, or arrived on this frame. */
   public get isSweeping(): boolean {
@@ -53,9 +40,10 @@ export class Detonation {
    * Moves the blast along by one frame, or sets off a new one.
    *
    * @param isBassHitting - Whether the bass is hitting on this frame
+   * @param isLight - Whether the background is light, which a new blast goes by for as long as it lasts
    * @param elapsedSeconds - Time since the last frame
    */
-  public advance(isBassHitting: boolean, elapsedSeconds: number): void {
+  public advance(isBassHitting: boolean, isLight: boolean, elapsedSeconds: number): void {
     this.sinceStart += elapsedSeconds;
     this.previousFront = this.front;
 
@@ -64,14 +52,11 @@ export class Detonation {
       this.hasGoneOff = true;
       this.previousFront = 0;
       this.front = 0;
-      this.isWhite = Math.random() < WHITE_CHANCE;
+      this.sweepSeconds = isLight ? LIGHT_SWEEP_SECONDS : DARK_SWEEP_SECONDS;
     } else {
       // Before the first detonation the front is already out, and stays there.
       this.front = this.front < 1 ? this.frontAfter(this.sinceStart) : 1;
     }
-
-    const faded: number = Math.min(1, Math.max(0, this.sinceStart - HOLD_SECONDS) / FADE_SECONDS);
-    this.whiteness = this.isWhite ? 1 - faded : 0;
   }
 
   /** How far out the front is after so many seconds, on a logarithmic curve: fast at first, then ever slower. */

@@ -40,7 +40,7 @@ Play your music with stunning real-time visualizations. ONIXPlayer supports MP3,
 
 * **Spotlight** — The Reactor tower and frequency rings arranged as a counter-spinning ambient scene
 
-* **Identity** — A white disc that pulses with the bass, inside five overlapping rings in the brand colours, from low to high, where slices rise with the loudness of their pitch and fly off in a blur; bass hits sweep the rings round, and now and then set off a black or white blast that pushes everything in flight out of its way
+* **Identity** — A white disc that pulses with the bass, inside five overlapping rings in the brand colours, from low to high, where slices rise with the loudness of their pitch and fly off in a blur; bass hits sweep the rings round, set off blasts that push everything in flight out of the way, and now and then turn the scene white, with a black disc, before it fades back
 
 **Nostalgia:**
 
