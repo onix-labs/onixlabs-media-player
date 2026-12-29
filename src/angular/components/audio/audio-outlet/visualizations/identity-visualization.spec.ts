@@ -2,7 +2,7 @@
  * @fileoverview Unit tests for the Identity visualization.
  *
  * Canvas 2D and Web Audio are faked; see visualization-test-fakes.group1. The
- * timing of its pulse and blasts is tested with the classes that keep it.
+ * timing of its pulse, colour switches and blasts is tested with the classes that keep it.
  *
  * @module app/components/audio/audio-outlet/visualizations/identity-visualization.spec
  */
@@ -35,7 +35,7 @@ const RING_RADII: readonly number[] = [0.33, 0.44, 0.55, 0.66, 0.77].map((share:
 /** One bin in each band, from low to high. */
 const BAND_BINS: readonly number[] = [4, 15, 60, 180, 450];
 
-/** Rolls that pick a white blast and a clockwise jump, or a black blast and a counter-clockwise jump. */
+/** Rolls that pick a clockwise jump and a counter-clockwise one. */
 const LOW_ROLL: number = 0.1;
 const HIGH_ROLL: number = 0.9;
 
@@ -227,34 +227,58 @@ describe('IdentityVisualization', (): void => {
     });
   });
 
+  describe('colour switch', (): void => {
+    /** Colour of the disc. */
+    function discColor(): unknown {
+      return main().callsTo('fill').at(-1)?.state.fillStyle;
+    }
+
+    /** Opacity of the white laid over the background, or zero if there is none. */
+    function whiteness(): number {
+      return main().callsTo('fillRect')
+        .find((call: RecordedCall): boolean => call.state.fillStyle === 'rgb(255, 255, 255)')?.state.globalAlpha ?? 0;
+    }
+
+    beforeEach((): void => {
+      frame(SILENT_SPECTRUM, 10_000);
+      frame(flat(255), 0);
+    });
+
+    it('turns the background white and the disc black on a bass hit', (): void => {
+      frame(SILENT_SPECTRUM, 120);
+
+      expect(whiteness()).toBe(1);
+      expect(discColor()).toBe('rgb(0, 0, 0)');
+    });
+
+    it('fades both back over five seconds', (): void => {
+      frame(SILENT_SPECTRUM, 120);
+      frame(SILENT_SPECTRUM, 4000);
+      const almostBack: number = whiteness();
+      frame(SILENT_SPECTRUM, 1001);
+
+      expect(almostBack).toBeCloseTo(0.2, 6);
+      expect(whiteness()).toBe(0);
+      expect(discColor()).toBe('rgb(255, 255, 255)');
+    });
+
+    it('lays the slices in flight over the background, so that they show against white', (): void => {
+      frame(SILENT_SPECTRUM, 120);
+
+      expect(main().callsTo('drawImage')[0].state.globalCompositeOperation).toBe('source-over');
+    });
+  });
+
   describe('detonation', (): void => {
     /** Sets one off, then draws a frame a little way into it. */
-    function detonate(roll: number): void {
-      vi.spyOn(Math, 'random').mockReturnValue(roll);
-      frame(SILENT_SPECTRUM, 10_000);
+    function detonate(): void {
+      frame(SILENT_SPECTRUM, 5000);
       frame(flat(255), 0);
       frame(SILENT_SPECTRUM, 100);
     }
 
-    it('shades from black to white, and blackens the disc, when white', (): void => {
-      detonate(LOW_ROLL);
-
-      expect(main().callsTo('createRadialGradient')).toHaveLength(1);
-      expect(main().callsTo('fill')[0].state.fillStyle)
-        .toMatchObject({stops: ['rgb(0, 0, 0)', 'rgb(255, 255, 255)']});
-      expect(main().callsTo('fill').at(-1)?.state.fillStyle).toBe('rgb(0, 0, 0)');
-    });
-
-    it('draws nothing of its own, and leaves the disc white, when black', (): void => {
-      detonate(HIGH_ROLL);
-
-      expect(main().callsTo('createRadialGradient')).toEqual([]);
-      expect(main().callsTo('stroke')).toEqual([]);
-      expect(main().callsTo('fill').at(-1)?.state.fillStyle).toBe('rgb(255, 255, 255)');
-    });
-
     it('moves the flight in pieces only while it sweeps', (): void => {
-      detonate(HIGH_ROLL);
+      detonate();
       const during: number = flight().callsTo('clip').length;
       frame(SILENT_SPECTRUM, 6000);
       frame(SILENT_SPECTRUM);
@@ -264,7 +288,7 @@ describe('IdentityVisualization', (): void => {
     });
 
     it('shoves the pieces outward in order, so that none lands inside a nearer one', (): void => {
-      detonate(HIGH_ROLL);
+      detonate();
       for (let count: number = 0; count < 60; count++) {
         frame(SILENT_SPECTRUM);
         const edges: number[] = flight().callsTo('arc').map((call: RecordedCall): number => Number(call.args[2]));
@@ -273,7 +297,7 @@ describe('IdentityVisualization', (): void => {
     });
 
     it('holds back new copies for a moment', (): void => {
-      detonate(HIGH_ROLL);
+      detonate();
       frame(spike(BAND_BINS[2]));
       const soonAfter: number[] = innerEdges(flight());
       frame(SILENT_SPECTRUM, 800);
@@ -299,11 +323,9 @@ describe('IdentityVisualization', (): void => {
   });
 
   it.each([
-    {width: 1, height: 1, roll: LOW_ROLL},
-    {width: WIDTH, height: HEIGHT, roll: LOW_ROLL},
-    {width: WIDTH, height: HEIGHT, roll: HIGH_ROLL},
-  ])('hands the canvas only finite numbers through a blast at $width by $height', ({width, height, roll}): void => {
-    vi.spyOn(Math, 'random').mockReturnValue(roll);
+    {width: 1, height: 1},
+    {width: WIDTH, height: HEIGHT},
+  ])('hands the canvas only finite numbers through a blast at $width by $height', ({width, height}): void => {
     viz.resize(width, height);
     for (const [spectrum, elapsedMs] of [
       [SILENT_SPECTRUM, 10_000], [flat(255), 0], [flat(255), 16], [SILENT_SPECTRUM, 900], [flat(255), 3000],

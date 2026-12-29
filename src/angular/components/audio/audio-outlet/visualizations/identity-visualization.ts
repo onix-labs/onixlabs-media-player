@@ -16,14 +16,14 @@
  *
  * Now and then, too, a bass hit sets off a detonation: a circle sweeps out from the
  * centre and shoves the slices in flight ahead of it, as a blast does clouds,
- * leaving clear space behind. It is black, or it shades from black at the centre to
- * white at its edge and fades to black, while the disc turns black and fades back
- * to white.
+ * leaving clear background behind. Less often, one switches the colours: the white
+ * disc on black becomes a black disc on white, then fades slowly back.
  *
  * @module app/components/audio/audio-outlet/visualizations/identity-visualization
  */
 
 import {BassPulse} from './feedback/bass-pulse';
+import {ColorSwitch} from './feedback/color-switch';
 import {Detonation} from './feedback/detonation';
 import {Canvas2DVisualization, OffscreenCanvasPair, VisualizationConfig} from './visualization';
 import {ONIX_COLOR_COUNT, ONIX_COLORS_FLAT, TWO_PI} from './visualization-constants';
@@ -175,6 +175,7 @@ export class IdentityVisualization extends Canvas2DVisualization {
   private hue: number = IdentityVisualization.START_HUE;
 
   private readonly bassPulse: BassPulse = new BassPulse();
+  private readonly colorSwitch: ColorSwitch = new ColorSwitch();
   private readonly detonation: Detonation = new Detonation();
 
   /** The colours of each path's slices, from the inside out, as gradients about the origin. */
@@ -222,16 +223,16 @@ export class IdentityVisualization extends Canvas2DVisualization {
     this.analyser.getFloatFrequencyData(this.decibels);
     const pulse: number = this.bassPulse.hear(this.decibels, elapsedSeconds);
     this.turnRings(elapsedSeconds);
-    this.detonation.advance(this.bassPulse.isHitting, elapsedSeconds);
+    // The switch comes first, so that a detonation on the same hit goes by the new colours.
+    this.colorSwitch.advance(this.bassPulse.isHitting, elapsedSeconds);
+    this.detonation.advance(this.bassPulse.isHitting, this.colorSwitch.isLight, elapsedSeconds);
 
     const slices: readonly Slice[][] = IdentityVisualization.RINGS.map((ring: Ring, index: number): Slice[] =>
       this.findSlices(ring, this.settled[index], elapsedSeconds));
     this.moveFlight(elapsedSeconds);
     if (!this.detonation.isClearing) this.launchSlices(slices);
 
-    this.ctx.fillStyle = this.colorAt(IdentityVisualization.BACKGROUND_LIGHTNESS);
-    this.ctx.fillRect(0, 0, this.width, this.height);
-    this.drawWhiteBlast();
+    this.drawBackground();
     this.drawFlight();
     this.drawCurrentSlices(slices);
     this.drawDisc(pulse);
@@ -272,7 +273,7 @@ export class IdentityVisualization extends Canvas2DVisualization {
 
   private drawDisc(pulse: number): void {
     const swell: number = 1 + IdentityVisualization.DISC_SWELL * pulse;
-    const shade: number = Math.round((1 - this.detonation.whiteness) * 255);
+    const shade: number = Math.round((1 - this.colorSwitch.lightness) * 255);
     this.ctx.fillStyle = `rgb(${shade}, ${shade}, ${shade})`;
     this.ctx.beginPath();
     this.ctx.arc(
@@ -285,28 +286,22 @@ export class IdentityVisualization extends Canvas2DVisualization {
     return front * Math.hypot(this.width, this.height) / 2;
   }
 
-  /** Fills a white blast, from black at the centre to white at the front. */
-  private drawWhiteBlast(): void {
-    if (this.detonation.whiteness <= 0) return;
-    const centerX: number = this.width / 2;
-    const centerY: number = this.height / 2;
-    const front: number = this.frontRadius(this.detonation.front);
-    const shading: CanvasGradient = this.ctx.createRadialGradient(centerX, centerY, 0, centerX, centerY, front);
-    shading.addColorStop(0, 'rgb(0, 0, 0)');
-    shading.addColorStop(1, 'rgb(255, 255, 255)');
+  /** Fills the background, which a colour switch turns white for a while. A detonation is seen against it. */
+  private drawBackground(): void {
+    this.ctx.fillStyle = this.colorAt(IdentityVisualization.BACKGROUND_LIGHTNESS);
+    this.ctx.fillRect(0, 0, this.width, this.height);
+    if (this.colorSwitch.lightness <= 0) return;
 
     this.ctx.save();
-    this.ctx.globalAlpha = this.detonation.whiteness;
-    this.ctx.fillStyle = shading;
-    this.ctx.beginPath();
-    this.ctx.arc(centerX, centerY, front, 0, TWO_PI);
-    this.ctx.fill();
+    this.ctx.globalAlpha = this.colorSwitch.lightness;
+    this.ctx.fillStyle = 'rgb(255, 255, 255)';
+    this.ctx.fillRect(0, 0, this.width, this.height);
     this.ctx.restore();
   }
 
   private drawFlight(): void {
     this.ctx.save();
-    this.ctx.globalCompositeOperation = 'lighter';
+    // Laid over and not added, or the slices in flight would vanish against white.
     this.ctx.globalAlpha = IdentityVisualization.FLIGHT_ALPHA;
     this.ctx.drawImage(this.flight.canvas, 0, 0, this.width, this.height);
     this.ctx.restore();
